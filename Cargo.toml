@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/nc-core", "crates/nc-wallet", "cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0"
+authors = ["trincaxt"]
+
+[workspace.dependencies]
+k256 = { version = "0.13", features = ["ecdsa"] }
+sha2 = "0.10"
+sha3 = "0.10"
+pbkdf2 = { version = "0.12", features = ["hmac"] }
+scrypt = "0.11"
+aes = "0.8"
+ctr = "0.9"
+hmac = "0.12"
+zeroize = "1"
+hex = "0.4"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs"] }
+uuid = { version = "1", features = ["v4"] }

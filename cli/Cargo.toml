@@ -1,0 +1,20 @@
+[package]
+name = "nc-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "CLI do nc-launcher-rs"
+
+[[bin]]
+name = "nc-launcher"
+path = "src/main.rs"
+
+[dependencies]
+nc-core = { path = "../crates/nc-core" }
+nc-wallet = { path = "../crates/nc-wallet" }
+k256.workspace = true
+hex.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
