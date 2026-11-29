@@ -478,15 +478,23 @@ fn get_settings() -> Result<serde_json::Value, String> {
     Ok(json!({
         "language": config.language.unwrap_or_else(|| "en".into()),
         "keepOnTray": config.keep_on_tray,
+        "theme": config.theme.unwrap_or_else(|| "official".into()),
         "launcherVersion": env!("CARGO_PKG_VERSION"),
     }))
 }
 
 #[tauri::command]
-fn save_settings(language: String, keep_on_tray: bool) -> Result<serde_json::Value, String> {
+fn save_settings(
+    language: String,
+    keep_on_tray: bool,
+    theme: Option<String>,
+) -> Result<serde_json::Value, String> {
     let mut config = core_config::load();
     config.language = Some(language);
     config.keep_on_tray = keep_on_tray;
+    if let Some(t) = theme {
+        config.theme = Some(t);
+    }
     core_config::save(&config).map_err(|e| e.to_string())?;
     Ok(json!({ "saved": true }))
 }

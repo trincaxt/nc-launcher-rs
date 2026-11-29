@@ -37,6 +37,9 @@ pub struct LauncherConfig {
     /// "Keep launcher on tray when closed" — fechar minimiza para a tray.
     #[serde(default)]
     pub keep_on_tray: bool,
+    /// Tema visual ("official" = bg.jpg do 9c-launcher, "community" = art.jpg).
+    #[serde(default)]
+    pub theme: Option<String>,
 }
 
 pub fn config_path() -> PathBuf {

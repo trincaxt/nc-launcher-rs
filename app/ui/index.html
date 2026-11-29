@@ -34,6 +34,9 @@
       font: 14px/1.5 'Montserrat', system-ui, sans-serif;
       position: relative;
     }
+    body.theme-community {
+      background: #0b0d17 url('art.jpg') 82% center / cover no-repeat fixed;
+    }
     body::before {
       content: "";
       position: fixed;
@@ -509,6 +512,11 @@
             <input type="checkbox" id="set-tray" style="width:auto" />
             Keep launcher on tray when closed
           </label>
+          <div class="lbl" style="margin-top:14px">Theme</div>
+          <select id="set-theme">
+            <option value="official">Official (9c-launcher)</option>
+            <option value="community">Community (art.jpg)</option>
+          </select>
         </div>
       </div>
 

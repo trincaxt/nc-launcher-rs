@@ -420,22 +420,36 @@ $("btn-toggle-qr")?.addEventListener("click", () => {
 });
 
 // ---------------------------------------------------------------- settings
+function applyTheme(theme) {
+  document.body.classList.toggle("theme-community", theme === "community");
+}
+
 async function loadSettings() {
   try {
     const s = await invoke("get_settings");
     $("set-language").value = s.language || "en";
     $("set-tray").checked = !!s.keepOnTray;
+    const theme = s.theme || "official";
+    if ($("set-theme")) $("set-theme").value = theme;
+    applyTheme(theme);
     set("launcher-version", s.launcherVersion);
   } catch (e) {
     console.error("get_settings:", e);
   }
 }
 
+$("set-theme")?.addEventListener("change", () => {
+  applyTheme($("set-theme").value);
+});
+
 $("btn-save-settings").onclick = async () => {
   try {
+    const theme = $("set-theme")?.value || "official";
+    applyTheme(theme);
     await invoke("save_settings", {
       language: $("set-language").value,
       keepOnTray: $("set-tray").checked,
+      theme,
     });
     set("launcher-version", $("launcher-version").textContent + " — salvo ✓");
   } catch (e) {
@@ -479,6 +493,7 @@ listen("game://progress", (event) => {
 });
 
 // ---------------------------------------------------------------- boot
+loadSettings();
 loadPlanets();
 loadKeys();
 loadStatus();
