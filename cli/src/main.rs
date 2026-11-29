@@ -6,7 +6,6 @@
 
 use anyhow::{anyhow, bail, Result};
 use k256::ecdsa::SigningKey;
-use std::io::Read;
 
 const USAGE: &str = "\
 nc-launcher — Nine Chronicles launcher em Rust (port GPL-3.0 de planetarium/9c-launcher)
@@ -66,9 +65,14 @@ fn parse_opts(args: &[String]) -> std::collections::HashMap<String, String> {
     opts
 }
 
+/// Ordem: --endpoint explícito → nó salvo no config → --planet no manifest → primeiro do manifest.
 async fn resolve_endpoint(opts: &std::collections::HashMap<String, String>) -> Result<String> {
     if let Some(ep) = opts.get("endpoint") {
         return Ok(ep.clone());
+    }
+    let config = nc_core::config::load();
+    if let Some(saved) = config.selected_endpoint {
+        return Ok(saved);
     }
     let nodes = nc_core::manifest::get_nodes().await?;
     let nodes = match opts.get("planet") {
@@ -100,12 +104,22 @@ async fn dispatch(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         "keys" => run_keys(args),
+        "nodes" => run_nodes(args).await,
         "tip" => {
             let opts = parse_opts(args);
-            let endpoint = resolve_endpoint(&opts).await?;
-            let gql = nc_core::graphql::GraphQLClient::new(&endpoint)?;
-            let tip = gql.get_tip().await?;
-            println!("tip: {tip}  ({endpoint})");
+            // --endpoint fixo desativa o failover; senão, gira pelos nós
+            match opts.get("endpoint") {
+                Some(endpoint) => {
+                    let gql = nc_core::graphql::GraphQLClient::new(endpoint)?;
+                    let tip = gql.get_tip().await?;
+                    println!("tip: {tip}  ({endpoint})");
+                }
+                None => {
+                    let (tip, endpoint) = nc_core::nodes::with_failover(|c| async move { c.get_tip().await }).await?;
+                    nc_core::nodes::remember_working(&endpoint);
+                    println!("tip: {tip}  ({endpoint})");
+                }
+            }
             Ok(0)
         }
         "balance" => {
@@ -146,6 +160,99 @@ async fn dispatch(args: &[String]) -> Result<i32> {
             }
         }
         other => bail!("comando desconhecido: {other}\n{USAGE}"),
+    }
+}
+
+/// `nodes list|use|add|remove` — o seletor de nós (dropdown da UI do P1).
+async fn run_nodes(args: &[String]) -> Result<i32> {
+    match args.get(1).map(String::as_str) {
+        Some("list") | None => {
+            let config = nc_core::config::load();
+            let selected = config.selected_endpoint.as_deref();
+            let health = nc_core::nodes::health_check_all().await;
+            if health.is_empty() {
+                bail!("nenhum nó conhecido (manifest inacessível e sem custom)");
+            }
+            println!(
+                "{:<38} {:>6}  {:>12}  {}",
+                "endpoint", "ms", "tip", "notas"
+            );
+            // stale é POR PLANET (chains diferentes têm tips incomparáveis)
+            let best_tip_by_chain: std::collections::HashMap<i32, i64> = health
+                .iter()
+                .filter(|h| h.ok)
+                .fold(std::collections::HashMap::new(), |mut acc, h| {
+                    let tip = h.tip.unwrap_or(0);
+                    acc.entry(h.entry.chain_id)
+                        .and_modify(|best| if tip > *best { *best = tip })
+                        .or_insert(tip);
+                    acc
+                });
+            for h in &health {
+                let stale = match h.tip {
+                    Some(tip)
+                        if best_tip_by_chain.get(&h.entry.chain_id).copied().unwrap_or(tip) - tip
+                            > nc_core::nodes::STALE_TOLERANCE_BLOCKS =>
+                    {
+                        " ⚠ stale"
+                    }
+                    Some(_) => "",
+                    None => " ✗",
+                };
+                println!(
+                    "{:<38} {:>6}  {:>12}  {}{}{}{}",
+                    h.entry.endpoint,
+                    h.latency_ms.map(|ms| ms.to_string()).unwrap_or_else(|| "-".into()),
+                    h.tip.map(|t| t.to_string()).unwrap_or_else(|| "-".into()),
+                    if selected == Some(h.entry.endpoint.as_str()) { "[em uso] " } else { "" },
+                    if h.entry.custom { "[custom] " } else { "" },
+                    stale,
+                    h.error.as_deref().unwrap_or(""),
+                );
+            }
+            Ok(0)
+        }
+        Some("use") => {
+            let endpoint = args
+                .get(2)
+                .ok_or_else(|| anyhow!("uso: nodes use <endpoint>"))?;
+            let entry = nc_core::config::select_node(endpoint)?;
+            println!("selecionado: {}  ({})", entry.endpoint, endpoint);
+            println!("failover em caso de falha: selecionado → mesmo planeta → resto");
+            Ok(0)
+        }
+        Some("add") => {
+            // nodes add <endpoint> [nome] [chainId]
+            let endpoint = args
+                .get(2)
+                .ok_or_else(|| anyhow!("uso: nodes add <endpoint> [nome] [chainId]"))?;
+            let name = args.get(3).cloned().unwrap_or_else(|| "custom".into());
+            let chain_id: i32 = args.get(4).and_then(|v| v.parse().ok()).unwrap_or(-1);
+            let entry = nc_core::config::add_custom_node(&name, endpoint, chain_id)?;
+            println!("adicionado: {}  ({})", entry.name, entry.endpoint);
+            println!("use com: nc-launcher nodes use {endpoint}");
+            Ok(0)
+        }
+        Some("remove") => {
+            let endpoint = args
+                .get(2)
+                .ok_or_else(|| anyhow!("uso: nodes remove <endpoint>"))?;
+            let mut config = nc_core::config::load();
+            let before = config.custom_nodes.len();
+            config.custom_nodes.retain(|n| n.endpoint.as_str() != endpoint);
+            let removed = before != config.custom_nodes.len();
+            if config.selected_endpoint.as_deref() == Some(endpoint) {
+                config.selected_endpoint = None;
+            }
+            nc_core::config::save(&config)?;
+            if removed {
+                println!("removido: {endpoint}");
+            } else {
+                println!("não estava na lista (só custom nodes são removíveis)");
+            }
+            Ok(0)
+        }
+        Some(other) => bail!("subcomando de nodes desconhecido: {other}"),
     }
 }
 

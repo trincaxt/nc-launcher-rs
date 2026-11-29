@@ -13,8 +13,10 @@
 
 pub mod address;
 pub mod bencodex;
+pub mod config;
 pub mod graphql;
 pub mod keystore;
 pub mod manifest;
+pub mod nodes;
 pub mod signer;
 pub mod tx;
