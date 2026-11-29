@@ -1,0 +1,23 @@
+[package]
+name = "nc-launcher-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Shell Tauri 2 do nc-launcher-rs — UI enxuta, sem Chromium"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde_json.workspace = true
+anyhow.workspace = true
+hex.workspace = true
+k256.workspace = true
+tokio.workspace = true
+tokio-util = "0.7"
+chrono = "0.4"
+nc-core = { path = "../../crates/nc-core" }
+nc-wallet = { path = "../../crates/nc-wallet" }
+nc-game = { path = "../../crates/nc-game" }

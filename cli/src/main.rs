@@ -105,6 +105,7 @@ async fn dispatch(args: &[String]) -> Result<i32> {
         }
         "keys" => run_keys(args),
         "nodes" => run_nodes(args).await,
+        "game" => run_game(args).await,
         "tip" => {
             let opts = parse_opts(args);
             // --endpoint fixo desativa o failover; senão, gira pelos nós
@@ -253,6 +254,74 @@ async fn run_nodes(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         Some(other) => bail!("subcomando de nodes desconhecido: {other}"),
+    }
+}
+
+/// `game check|update|launch|status` — o game manager (P1).
+async fn run_game(args: &[String]) -> Result<i32> {
+    let opts = parse_opts(args);
+    let channel = nc_game::Channel::from_str(opts.get("channel").map(String::as_str).unwrap_or("main"))?;
+
+    match args.get(1).map(String::as_str) {
+        Some("check") | None => {
+            let manifest = nc_game::fetch_latest(channel, opts.get("base").map(String::as_str)).await?;
+            let local = nc_game::read_local_version(channel)?;
+            let local_v = local.as_ref().map(|v| v.version).unwrap_or(0);
+            println!("canal:      {}", channel.netenv());
+            println!("remote:     v{}  (commit {}, {})", manifest.version,
+                manifest.commit_hash.as_deref().unwrap_or("-"),
+                manifest.timestamp.as_deref().unwrap_or("-"));
+            match local {
+                Some(v) => println!("local:      v{}", v.version),
+                None => println!("local:      não instalado"),
+            }
+            if manifest.version > local_v {
+                println!("status:     UPDATE disponível ({} Linux.tar.gz)",
+                    manifest.linux_file().map(|f| format!("{:.1} GB", f.size as f64 / 1e9)).unwrap_or_default());
+                Ok(2)
+            } else {
+                println!("status:     em dia");
+                Ok(0)
+            }
+        }
+        Some("update") => {
+            let manifest = nc_game::fetch_latest(channel, opts.get("base").map(String::as_str)).await?;
+            println!("baixando v{} ({} Linux.tar.gz)…",
+                manifest.version,
+                manifest.linux_file().map(|f| format!("{:.1}", f.size as f64 / 1e9)).unwrap_or_default());
+            let last_pct = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let last_pct2 = last_pct.clone();
+            let version = nc_game::update_player(channel, opts.get("base").map(String::as_str),
+                &move |transferred, total| {
+                    let pct = if total > 0 { transferred * 100 / total } else { 0 };
+                    let prev = last_pct2.load(std::sync::atomic::Ordering::Relaxed);
+                    if pct > prev && pct % 5 == 0 {
+                        println!("  {}% ({}/{:.1} GB)", pct, transferred, total as f64 / 1e9);
+                        last_pct2.store(pct, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }).await?;
+            println!("instalado v{} em {}", version, nc_game::player_dir(channel).display());
+            println!("binário: {}", nc_game::game_binary(channel).display());
+            Ok(0)
+        }
+        Some("launch") => {
+            let args_extra: Vec<String> = args[2..]
+                .iter()
+                .filter(|a| !a.starts_with("--"))
+                .cloned()
+                .collect();
+            let child = nc_game::launch(channel, &args_extra)?;
+            println!("jogo lançado (pid {}) com args: {:?}",
+                child.id(), if args_extra.is_empty() { "nenhum".to_string() } else { args_extra.join(" ") });
+            Ok(0)
+        }
+        Some("apv") => {
+            let endpoint = resolve_endpoint(&opts).await?;
+            let apv = nc_game::fetch_apv(&endpoint).await?;
+            println!("APV do nó: {apv}");
+            Ok(0)
+        }
+        Some(other) => bail!("subcomando de game desconhecido: {other} (check/update/launch/apv)"),
     }
 }
 

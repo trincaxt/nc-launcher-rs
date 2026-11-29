@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 nc-core = { path = "../crates/nc-core" }
 nc-wallet = { path = "../crates/nc-wallet" }
+nc-game = { path = "../crates/nc-game" }
 k256.workspace = true
 hex.workspace = true
 anyhow.workspace = true

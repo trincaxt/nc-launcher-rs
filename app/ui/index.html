@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Nine Chronicles — nc-launcher-rs</title>
+  <style>
+    :root {
+      --bg: #0d1117; --panel: #161b22; --border: #30363d;
+      --fg: #e6edf3; --muted: #8b949e; --accent: #3fb950; --accent2: #58a6ff;
+      --error: #f85149; --warn: #d29922;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; padding: 24px; }
+    h1 { font-size: 20px; margin-bottom: 4px; }
+    .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+    .card h2 { font-size: 14px; color: var(--accent2); margin-bottom: 10px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+    select, input { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 13px; }
+    button { background: var(--accent); color: #04140a; border: none; border-radius: 6px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer; margin-top: 10px; }
+    button:disabled { opacity: .4; cursor: default; }
+    button.secondary { background: var(--panel); color: var(--fg); border: 1px solid var(--border); }
+    .status { margin-top: 12px; font-size: 12px; color: var(--muted); }
+    .status b { color: var(--fg); }
+    .ok { color: var(--accent); } .err { color: var(--error); } .warn { color: var(--warn); }
+    .progress { height: 8px; background: var(--bg); border-radius: 4px; margin-top: 10px; overflow: hidden; display: none; }
+    .progress > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+    .row { display: flex; gap: 8px; }
+    .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+    .big { font-size: 22px; font-weight: 700; }
+    .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; border: 1px solid var(--border); color: var(--muted); }
+    .badge.sel { border-color: var(--accent); color: var(--accent); }
+    .badge.stale { border-color: var(--warn); color: var(--warn); }
+    .badge.off { border-color: var(--error); color: var(--error); }
+  </style>
+</head>
+<body>
+  <h1>Nine Chronicles <span style="color:var(--accent2)">nc-launcher-rs</span></h1>
+  <div class="sub">launcher em Rust — port GPL-3.0 de planetarium/9c-launcher · sem Chromium</div>
+
+  <div class="grid">
+    <!-- NÓ -->
+    <div class="card">
+      <h2>Conexão</h2>
+      <label>Nó GraphQL</label>
+      <select id="node-select"></select>
+      <div class="status">tip: <b id="tip">-</b> · <span id="node-detail"></span></div>
+    </div>
+
+    <!-- KEYS -->
+    <div class="card">
+      <h2>Chave</h2>
+      <label>Keystore (~/.config/planetarium/keystore)</label>
+      <select id="key-select"></select>
+      <label>Senha</label>
+      <input type="password" id="password" placeholder="senha do keystore" />
+      <div class="row">
+        <button id="btn-login">Desbloquear</button>
+        <button id="btn-logout" class="secondary">Sair</button>
+      </div>
+      <div class="status mono" id="session-info"></div>
+    </div>
+
+    <!-- WALLET -->
+    <div class="card">
+      <h2>Carteira NCG</h2>
+      <div class="big"><span id="balance">—</span> <span style="font-size:12px;color:var(--muted)">NCG</span></div>
+      <label>Destinatário</label>
+      <input id="recipient" placeholder="0x…" />
+      <label>Quantidade (máx. 2 casas)</label>
+      <input id="amount" placeholder="0.00" />
+      <label>Memo (opcional)</label>
+      <input id="memo" />
+      <div class="row">
+        <button id="btn-send">Enviar</button>
+      </div>
+      <div class="status" id="tx-status"></div>
+    </div>
+
+    <!-- GAME -->
+    <div class="card">
+      <h2>Jogo</h2>
+      <div class="status" id="game-status">verificando…</div>
+      <div class="row">
+        <button id="btn-update" class="secondary">Atualizar</button>
+        <button id="btn-launch">▶ Jogar</button>
+      </div>
+      <div class="progress" id="dl-progress"><div id="dl-bar"></div></div>
+      <div class="status" id="game-progress-text"></div>
+    </div>
+  </div>
+
+  <script src="main.js"></script>
+</body>
+</html>
