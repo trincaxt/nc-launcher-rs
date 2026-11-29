@@ -123,6 +123,46 @@ impl GraphQLClient {
             .ok_or_else(|| anyhow!("actionTxQuery.transferAsset não devolveu string"))
     }
 
+    /// Consulta o status de Mead Pledge do agente (`CheckContracted`).
+    pub async fn get_pledge(&self, agent_address: &str) -> Result<(bool, Option<String>)> {
+        let data = self
+            .query(
+                "query($agentAddress: Address!) {\n  stateQuery {\n    pledge(agentAddress: $agentAddress) {\n      approved\n      patronAddress\n    }\n  }\n}",
+                json!({ "agentAddress": agent_address }),
+            )
+            .await?;
+        let approved = data
+            .pointer("/stateQuery/pledge/approved")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let patron = data
+            .pointer("/stateQuery/pledge/patronAddress")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        Ok((approved, patron))
+    }
+
+    /// `approvePledge` de usePledge.ts: `actionTxQuery.approvePledge`.
+    pub async fn action_tx_approve_pledge(
+        &self,
+        public_key_uncompressed_hex: &str,
+        patron_address: &str,
+    ) -> Result<String> {
+        let data = self
+            .query(
+                "query($publicKey: String!, $patronAddress: Address!) {\n  actionTxQuery(publicKey: $publicKey) {\n    approvePledge(patronAddress: $patronAddress)\n  }\n}",
+                json!({
+                    "publicKey": public_key_uncompressed_hex,
+                    "patronAddress": patron_address,
+                }),
+            )
+            .await?;
+        data.pointer("/actionTxQuery/approvePledge")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("actionTxQuery.approvePledge não devolveu string"))
+    }
+
     /// `stageTransaction` (mutation).
     pub async fn stage_transaction(&self, payload_hex: &str) -> Result<String> {
         let data = self

@@ -83,6 +83,44 @@ pub async fn swap_to_wncg(
     transfer_asset(gql, private_key, bridge, amount, Some(recipient)).await
 }
 
+/// Status do Mead Pledge do agente (`approved`, `patron_address`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PledgeStatus {
+    pub approved: bool,
+    pub patron_address: Option<String>,
+}
+
+/// Consulta se o agente já possui patron / pledge aprovado.
+pub async fn get_pledge_status(gql: &GraphQLClient, address: &str) -> Result<PledgeStatus> {
+    let addr_clean = address::without_prefix(address);
+    if addr_clean.is_empty() {
+        bail!("Address is empty");
+    }
+    let (approved, patron_address) = gql.get_pledge(&format!("0x{addr_clean}")).await?;
+    Ok(PledgeStatus {
+        approved,
+        patron_address,
+    })
+}
+
+/// Aprova um Mead Pledge pendente (`approvePledge` de `usePledge.ts`) e devolve o txId.
+pub async fn approve_pledge(
+    gql: &GraphQLClient,
+    private_key: &SigningKey,
+    patron_address: &str,
+) -> Result<String> {
+    let patron_clean = address::without_prefix(patron_address);
+    if patron_clean.is_empty() {
+        bail!("patronAddress vazio");
+    }
+    let public_key_uncompressed = hex::encode(signer::uncompressed_public_key(private_key));
+    let unsigned = gql
+        .action_tx_approve_pledge(&public_key_uncompressed, &format!("0x{patron_clean}"))
+        .await?;
+    let signed = tx::sign_transaction_hex(&unsigned, private_key)?;
+    gql.stage_transaction(&signed).await
+}
+
 /// `confirmTransaction`: poll de 1s com timeout em segundos (None = sem limite).
 pub async fn confirm(
     gql: &GraphQLClient,

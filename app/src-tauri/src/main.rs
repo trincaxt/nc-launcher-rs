@@ -300,6 +300,70 @@ async fn swap_to_wncg(
     }))
 }
 
+#[tauri::command]
+fn swap_estimate(amount: f64) -> Result<serde_json::Value, String> {
+    if !amount.is_finite() || !(100.0..=100_000.0).contains(&amount) {
+        return Err("swap fora da faixa: mínimo 100 NCG, máximo 100000 NCG".into());
+    }
+    let fee = nc_wallet::swap_fee(amount);
+    let wncg = nc_wallet::ncg_to_wncg(amount);
+    Ok(json!({
+        "fee": (fee * 100.0).round() / 100.0,
+        "wncgEstimate": wncg,
+    }))
+}
+
+#[tauri::command]
+async fn get_pledge_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let session = session_of(&state)?;
+    let (client, _) = current_client().await?;
+    let addr = format!("0x{}", hex::encode(session.address20));
+    let status = nc_wallet::get_pledge_status(&client, &addr)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "approved": status.approved,
+        "patronAddress": status.patron_address,
+    }))
+}
+
+#[tauri::command]
+async fn approve_pledge(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let session = session_of(&state)?;
+    let (client, _) = current_client().await?;
+    let addr = format!("0x{}", hex::encode(session.address20));
+    let status = nc_wallet::get_pledge_status(&client, &addr)
+        .await
+        .map_err(|e| e.to_string())?;
+    if status.approved {
+        return Ok(json!({ "alreadyApproved": true }));
+    }
+    let patron = status
+        .patron_address
+        .ok_or_else(|| "Nenhum patron encontrado para este endereço.".to_string())?;
+    let tx_id = nc_wallet::approve_pledge(&client, &session.key, &patron)
+        .await
+        .map_err(|e| e.to_string())?;
+    let tx_id_bg = tx_id.clone();
+    tokio::spawn(async move {
+        match nc_wallet::confirm(&client, &tx_id_bg, Some(120)).await {
+            Ok(outcome) => {
+                let _ = app.emit(
+                    "tx://progress",
+                    json!({ "txId": tx_id_bg, "stage": outcome_marker(&outcome), "outcome": outcome_json(&outcome) }),
+                );
+            }
+            Err(e) => {
+                let _ = app.emit("tx://progress", json!({ "txId": tx_id_bg, "stage": "error", "error": e.to_string() }));
+            }
+        }
+    });
+    Ok(json!({ "txId": tx_id, "patronAddress": patron }))
+}
+
 fn outcome_marker(o: &nc_wallet::TxOutcome) -> &'static str {
     match o {
         nc_wallet::TxOutcome::Success { .. } => "success",
@@ -606,6 +670,9 @@ fn main() {
             game_stop,
             game_running,
             swap_to_wncg,
+            swap_estimate,
+            get_pledge_status,
+            approve_pledge,
             get_settings,
             save_settings,
             open_path,

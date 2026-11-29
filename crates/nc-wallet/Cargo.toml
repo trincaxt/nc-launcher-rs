@@ -14,5 +14,6 @@ nc-core = { path = "../nc-core" }
 k256.workspace = true
 hex.workspace = true
 anyhow.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

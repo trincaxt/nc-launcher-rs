@@ -2235,6 +2235,7 @@ dependencies = [
  "hex",
  "k256",
  "nc-core",
+ "serde",
  "serde_json",
  "tokio",
 ]

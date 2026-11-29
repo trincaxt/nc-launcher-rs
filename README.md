@@ -60,4 +60,4 @@ GraphQL do nó selecionado com failover automático entre nós do mesmo planeta.
 
 - **P0 ✅** — `nc-core` (Bencodex, signer, keystore create/import/unlock, GraphQL, manifest), `nc-wallet` (`transferAsset` + confirmação) e CLI validados E2E contra nó headless.
 - **P1 ✅** — `nc-game` (download com streaming de progresso, reuso de tarball parcial e launch do binário `NineChronicles`) e `app/` Tauri 2 (Login, Lobby, Send NCG interplanetário + Swap WNCG, Key Export via QR Code, Settings com seletor de nós, idioma, tray e update manual, além de CSP restrita e `zeroize` na chave em memória).
-- **P2** *(próximo)* — Pledges, bridge fee e integração completa de swap WNCG.
+- **P2 ✅** — Cálculo de bridge fee (`swap_fee` / `ncg_to_wncg`), transferência interplanetária via bridge agent, `swap_to_wncg` + `swap_estimate` na UI, e Mead Pledge (`get_pledge_status` / `approve_pledge` via `stateQuery.pledge` + `actionTxQuery.approvePledge`).

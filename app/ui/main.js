@@ -101,11 +101,52 @@ async function loadStatus() {
       set("balance", Number(s.balance).toLocaleString("pt-BR", { maximumFractionDigits: 2 }));
       window.__currentPlanetId = s.planetId;
       window.__bridges = s.bridges ?? [];
+      refreshPledgeStatus();
     }
   } catch (e) {
     set("st-node", String(e), "err");
   }
 }
+
+async function refreshPledgeStatus() {
+  try {
+    const p = await invoke("get_pledge_status");
+    const row = $("pledge-row");
+    const btn = $("btn-approve-pledge");
+    const lbl = $("pledge-label");
+    if (!row) return;
+    if (!p.approved && p.patronAddress) {
+      row.style.display = "flex";
+      lbl.textContent = `Patron ${p.patronAddress.slice(0, 10)}…`;
+      lbl.style.color = "var(--warn)";
+      btn.style.display = "inline-block";
+    } else if (p.approved) {
+      row.style.display = "flex";
+      lbl.textContent = "Pledge ✓";
+      lbl.style.color = "var(--accent)";
+      btn.style.display = "none";
+    } else {
+      row.style.display = "none";
+    }
+  } catch {
+    if ($("pledge-row")) $("pledge-row").style.display = "none";
+  }
+}
+
+$("btn-approve-pledge")?.addEventListener("click", async () => {
+  const btn = $("btn-approve-pledge");
+  btn.disabled = true;
+  $("pledge-label").textContent = "Aprovando pledge…";
+  try {
+    await invoke("approve_pledge");
+    $("pledge-label").textContent = "TX enviada — aguardando confirmação…";
+  } catch (e) {
+    $("pledge-label").textContent = String(e);
+    $("pledge-label").style.color = "var(--error)";
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 // ---------------------------------------------------------------- keys/login
 async function loadKeys() {
@@ -238,7 +279,7 @@ $("btn-send").onclick = async () => {
   try {
     if (currentTab === "user") {
       const r = await invoke("send_ncg", {
-        targetPlanetId: window.__targetPlanetId ?? "0x000000000000",
+        targetPlanetId: $("target-planet").value || window.__currentPlanetId || "0x000000000000",
         recipient: $("recipient").value.trim(),
         amount: $("amount").value.trim(),
         memo: $("memo").value.trim() || null,
