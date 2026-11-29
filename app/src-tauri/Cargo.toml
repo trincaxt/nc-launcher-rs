@@ -15,6 +15,7 @@ serde_json.workspace = true
 anyhow.workspace = true
 hex.workspace = true
 k256.workspace = true
+libc = "0.2"
 tokio.workspace = true
 nc-core = { path = "../../crates/nc-core" }
 nc-wallet = { path = "../../crates/nc-wallet" }

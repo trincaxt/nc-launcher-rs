@@ -264,6 +264,52 @@ listen("tx://progress", (event) => {
 });
 
 // ---------------------------------------------------------------- game// ---------------------------------------------------------------- game
+async function refreshGameButton() {
+  try {
+    const s = await invoke("game_running");
+    if (s.running) {
+      $("btn-launch").textContent = "⏹ STOP";
+      $("btn-launch").onclick = async () => {
+        try {
+          await invoke("game_stop");
+          set("game-msg", "jogo encerrado (SIGTERM)");
+        } catch (e) {
+          set("game-msg", String(e), "err");
+        }
+      };
+    } else {
+      $("btn-launch").textContent = "▶ JOGAR";
+      $("btn-launch").onclick = launchGame;
+    }
+  } catch {
+    $("btn-launch").textContent = "▶ JOGAR";
+  }
+}
+
+async function launchGame() {
+  if (!loggedIn) { set("game-msg", "faça login antes de jogar", "err"); return; }
+  $("btn-launch").disabled = true;
+  set("game-msg", "preparando (APV do nó + args)…");
+  try {
+    const r = await invoke("game_launch");
+    if (r.alreadyRunning) {
+      set("game-msg", "o jogo já está rodando", "warn");
+    } else {
+      set("game-msg", `jogo rodando (pid ${r.pid}) ✓`, "ok");
+    }
+  } catch (e) {
+    set("game-msg", String(e), "err");
+  } finally {
+    $("btn-launch").disabled = false;
+    await refreshGameButton();
+  }
+}
+
+listen("game://exited", async () => {
+  set("game-msg", "jogo encerrado");
+  await refreshGameButton();
+});
+
 async function loadGame() {
   try {
     const g = await invoke("game_check");
@@ -330,4 +376,5 @@ loadPlanets();
 loadKeys();
 loadStatus();
 loadGame();
+refreshGameButton();
 setInterval(loadStatus, 30_000);

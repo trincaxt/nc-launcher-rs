@@ -310,9 +310,14 @@ async fn run_game(args: &[String]) -> Result<i32> {
                 .filter(|a| !a.starts_with("--"))
                 .cloned()
                 .collect();
-            let child = nc_game::launch(channel, &args_extra)?;
-            println!("jogo lançado (pid {}) com args: {:?}",
-                child.id(), if args_extra.is_empty() { "nenhum".to_string() } else { args_extra.join(" ") });
+            let mut child = nc_game::launch(channel, &args_extra).await?;
+            println!(
+                "jogo lançado (pid {:?}) com args: {:?}",
+                child.id(),
+                if args_extra.is_empty() { "nenhum".to_string() } else { args_extra.join(" ") }
+            );
+            let _ = child.wait().await; // CLI espera o jogo fechar
+            println!("jogo encerrado.");
             Ok(0)
         }
         Some("apv") => {

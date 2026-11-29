@@ -420,9 +420,10 @@ pub fn grpc_port(grpc_url: &str) -> Result<u16> {
     port.parse().context("porta grpc inválida")
 }
 
-/// Spawna o jogo. `args` é o pass-through da UI/CLI (IGameStartOptions do TS
-/// passa args configurados pelo renderer; aqui o usuário/controlador decide).
-pub fn launch(channel: Channel, args: &[String]) -> Result<std::process::Child> {
+/// Spawna o jogo (tokio::process — o chamador pode aguardar a saída para
+/// habilitar/desabilitar o botão de launch). `args` é o pass-through da
+/// UI/CLI (IGameStartOptions do TS passa args configurados pelo renderer).
+pub async fn launch(channel: Channel, args: &[String]) -> Result<tokio::process::Child> {
     let binary = game_binary(channel);
     if !binary.is_file() {
         bail!(
@@ -430,7 +431,7 @@ pub fn launch(channel: Channel, args: &[String]) -> Result<std::process::Child> 
             binary.display()
         );
     }
-    std::process::Command::new(&binary)
+    tokio::process::Command::new(&binary)
         .args(args)
         .current_dir(player_dir(channel))
         .spawn()

@@ -3,8 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <title>Nine Chronicles — nc-launcher-rs</title>
+  <!--
+    ARTE DO LAUNCHER — onde mexer:
+    • Fundo/tema/cores: o bloco :root abaixo (--bg, --panel, --accent…) e o
+      painel .right (o gradiente + o watermark "NC" em .right::before/::after)
+    • Ícone da janela/taskbar/AppImage: app/src-tauri/icons/{icon,128x128,32x32}.png
+      (RGBA 256/128/32 — gerar com magick app.ico -resize N PNG32:nome.png)
+    • Título da janela: tauri.conf.json → app.windows[0].title
+  -->
   <style>
     :root {
+      color-scheme: dark; /* selects/nativos escuros no WebKitGTK */
       --bg: #0b0d17; --panel: #151824; --panel2: #1c2030;
       --border: #2c3145; --fg: #e8eaf2; --muted: #8a90a5;
       --accent: #2ee6a8; --purple: #5b3fd4; --purple2: #6c4fe0;
@@ -41,6 +50,15 @@
     select, input { width: 100%; background: var(--bg); color: var(--fg);
       border: 1px solid var(--border); border-radius: 6px; padding: 11px 12px;
       font-size: 14px; outline: none; }
+    /* seta própria + fundo escuro garantido (WebKitGTK pinta select de branco
+       sem o appearance:none + color-scheme) */
+    select {
+      appearance: none; -webkit-appearance: none;
+      background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'><path d='M1 1l5 5 5-5' stroke='%238a90a5' stroke-width='2' fill='none'/></svg>");
+      background-repeat: no-repeat; background-position: right 12px center;
+      padding-right: 34px;
+    }
+    select option { background: var(--panel); color: var(--fg); }
     select:focus, input:focus { border-color: var(--accent2); }
     .btn-login { width: 100%; background: var(--purple); color: #fff; border: none;
       border-radius: 6px; padding: 14px; font-size: 16px; font-weight: 800;

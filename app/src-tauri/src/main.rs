@@ -5,10 +5,10 @@
 
 use std::sync::Mutex;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use k256::ecdsa::SigningKey;
 use serde_json::json;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 use nc_core::{address, config as core_config, graphql, keystore, nodes};
 
@@ -21,11 +21,14 @@ struct Session {
 
 struct AppState {
     session: Mutex<Option<Session>>,
+    /// PID do jogo vivo — uma instância por vez (o usuário pediu: PLAY abre,
+    /// vira STOP, e re-habilita só quando o jogo fechar).
+    game_pid: Mutex<Option<u32>>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
-        Self { session: Mutex::new(None) }
+        Self { session: Mutex::new(None), game_pid: Mutex::new(None) }
     }
 }
 
@@ -364,8 +367,23 @@ async fn game_update(app: tauri::AppHandle) -> Result<serde_json::Value, String>
 /// Launch do jogo com os args EXATOS de `game.ts startGame`: a private key,
 /// rpc-client no nó selecionado (host do gql + porta do grpc PAREADO),
 /// planet-id, genesis-uri do planeta, APV completo e registry URL.
+/// UMA instância por vez: se o jogo já está rodando devolve erro (a UI mostra
+/// STOP no lugar de PLAY).
 #[tauri::command]
-async fn game_launch(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+async fn game_launch(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    // já rodando? (kill 0 verifica sem matar)
+    {
+        let guard = state.game_pid.lock().unwrap();
+        if let Some(pid) = guard.as_ref() {
+            if unsafe { libc::kill(*pid as i32, 0) == 0 } {
+                return Ok(json!({ "alreadyRunning": true }));
+            }
+        }
+    }
+
     let session = session_of(&state)?;
     let node = nodes::find_selected_node()
         .await
@@ -390,8 +408,51 @@ async fn game_launch(state: State<'_, AppState>) -> Result<serde_json::Value, St
     };
     let args = nc_game::build_launch_args(&ctx);
     // nunca logar os args (têm a private key)
-    let child = nc_game::launch(nc_game::Channel::Main, &args).map_err(|e| e.to_string())?;
-    Ok(json!({ "pid": child.id() }))
+    let mut child = nc_game::launch(nc_game::Channel::Main, &args)
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(pid) = child.id() else {
+        return Err("jogo não devolveu pid".to_string());
+    };
+    *state.game_pid.lock().unwrap() = Some(pid);
+
+    // watcher: quando o processo sai, limpa o estado e avisa a UI re-habilitar
+    // o botão de PLAY (o Child é consumido pelo wait)
+    let app2 = app.clone();
+    tokio::spawn(async move {
+        let code = match child.wait().await {
+            Ok(status) => status.code().unwrap_or(-1),
+            Err(_) => -1,
+        };
+        // limpa o slot e re-habilita o PLAY na UI
+        *app2.state::<AppState>().game_pid.lock().unwrap() = None;
+        let _ = app2.emit("game://exited", json!({ "code": code }));
+    });
+    Ok(json!({ "pid": pid }))
+}
+
+/// `game stop` — encerra o processo do jogo (SIGTERM).
+#[tauri::command]
+fn game_stop(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let guard = state.game_pid.lock().unwrap();
+    if let Some(pid) = guard.as_ref() {
+        unsafe {
+            libc::kill(*pid as i32, libc::SIGTERM);
+        }
+        return Ok(json!({ "stopped": true, "pid": pid }));
+    }
+    Ok(json!({ "stopped": false }))
+}
+
+/// Estado do jogo para a UI (PLAY vs STOP).
+#[tauri::command]
+fn game_running(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let guard = state.game_pid.lock().unwrap();
+    let running = guard
+        .as_ref()
+        .map(|pid| unsafe { libc::kill(*pid as i32, 0) == 0 })
+        .unwrap_or(false);
+    Ok(json!({ "running": running }))
 }
 
 /// Nomes conhecidos de planeta (ids do registry, cf. transfer.ts handleDetailView).
@@ -419,6 +480,8 @@ fn main() {
             game_check,
             game_update,
             game_launch,
+            game_stop,
+            game_running,
             swap_to_wncg,
         ])
         .on_window_event(|_window, _event| {})
