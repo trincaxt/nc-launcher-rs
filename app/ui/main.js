@@ -80,14 +80,23 @@ async function loadStatus() {
   try {
     const s = await invoke("get_status");
     window.__lastStatus = s;
-    set("st-node", s.endpoint?.replace(/^https?:\/\//, ""));
-    set("st-tip", s.tip?.toLocaleString("pt-BR") ?? "-");
-    set("st-version", "v" + (s.apvVersion ?? "…"));
+    const nodeText = s.endpoint?.replace(/^https?:\/\//, "") ?? "-";
+    const tipText = s.tip?.toLocaleString("pt-BR") ?? "-";
+    const verText = "v" + (s.apvVersion ?? "…");
+    set("st-node", nodeText);
+    set("st-tip", tipText);
+    set("st-version", verText);
+    set("lobby-node", nodeText);
+    set("lobby-tip", tipText);
+    set("lobby-ver", verText);
     if (s.address) {
       loggedIn = true;
       sessionAddress = s.address;
       $("login-view").style.display = "none";
       $("lobby-view").style.display = "block";
+      $("btn-logout").style.display = "flex";
+      $("btn-gear").style.display = "none";
+      $("side-menu").classList.add("lobby-pinned");
       set("lobby-address", s.address);
       set("balance", Number(s.balance).toLocaleString("pt-BR", { maximumFractionDigits: 2 }));
       window.__currentPlanetId = s.planetId;
@@ -122,6 +131,9 @@ $("btn-login").onclick = async () => {
     loggedIn = true;
     $("login-view").style.display = "none";
     $("lobby-view").style.display = "block";
+    $("btn-logout").style.display = "flex";
+    $("btn-gear").style.display = "none";
+    $("side-menu").classList.add("lobby-pinned");
     set("lobby-address", r.address);
     await loadStatus();
   } catch (e) {
@@ -140,7 +152,10 @@ $("btn-logout").onclick = async () => {
   await invoke("logout");
   loggedIn = false;
   $("lobby-view").style.display = "none";
-  $("login-view").style.display = "block";
+  $("login-view").style.display = "flex";
+  $("btn-logout").style.display = "none";
+  $("btn-gear").style.display = "flex";
+  $("side-menu").classList.remove("lobby-pinned", "show");
   await loadStatus();
 };
 
@@ -354,6 +369,7 @@ listen("game://progress", (event) => {
 $("btn-gear").onclick = () => $("side-menu").classList.toggle("show");
 $("menu-send").onclick = async () => {
   if (!loggedIn) { $("btn-gear").click(); return; }
+  setTab("user");
   await loadPlanetsForSend();
   $("balance-hint").textContent = `(seu balance: ${$("balance").textContent} NCG)`;
   $("ov-send").classList.add("show");
@@ -370,6 +386,37 @@ $("menu-settings").onclick = async () => {
 };
 document.querySelectorAll(".ov-close").forEach((b) => {
   b.onclick = () => $(b.dataset.close).classList.remove("show");
+});
+
+// ---------------------------------------------------------------- Key Export QR
+$("btn-export-qr")?.addEventListener("click", async () => {
+  const addr = $("lobby-address").textContent.trim();
+  if (!addr) return;
+
+  await navigator.clipboard.writeText(addr).catch(() => {});
+
+  const container = $("qr-container");
+  container.style.filter = "blur(8px)";
+  container.textContent = "Gerando…";
+  $("ov-qr").classList.add("show");
+
+  try {
+    const svg = await invoke("export_keystore_qr", { address: addr });
+    container.innerHTML = svg;
+  } catch (err) {
+    container.style.filter = "none";
+    container.innerHTML = "";
+    const msg = document.createElement("span");
+    msg.style.color = "#ff5c7a";
+    msg.style.fontSize = "12px";
+    msg.textContent = String(err);
+    container.appendChild(msg);
+  }
+});
+
+$("btn-toggle-qr")?.addEventListener("click", () => {
+  const container = $("qr-container");
+  container.style.filter = container.style.filter === "none" ? "blur(8px)" : "none";
 });
 
 // ---------------------------------------------------------------- settings

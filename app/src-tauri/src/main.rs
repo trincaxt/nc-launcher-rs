@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use k256::ecdsa::SigningKey;
 use serde_json::json;
 use tauri::{Emitter, Manager, State};
@@ -109,9 +109,11 @@ async fn login(state: State<'_, AppState>, key_address: String, password: String
         .iter()
         .find(|(addr, _)| addr.eq_ignore_ascii_case(&key_address))
         .ok_or_else(|| format!("chave não encontrada: {key_address}"))?;
-    let bytes = keystore::unlock_key(path, &password)
-        .map_err(|e| if e.to_string().contains("MAC") { "senha incorreta".to_string() } else { e.to_string() })?;
-    let key = SigningKey::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let bytes = zeroize::Zeroizing::new(
+        keystore::unlock_key(path, &password)
+            .map_err(|e| if e.to_string().contains("MAC") { "senha incorreta".to_string() } else { e.to_string() })?,
+    );
+    let key = SigningKey::from_slice(&bytes[..]).map_err(|e| e.to_string())?;
     let addr20 = address::derive_address(&key);
     let (endpoint, _) = nodes::current_endpoint().await.map_err(|e| e.to_string())?;
 
@@ -519,6 +521,50 @@ async fn manual_player_update(app: tauri::AppHandle) -> Result<serde_json::Value
     game_update(app).await
 }
 
+/// Exporta o JSON Web3 v3 criptografado do keystore selecionado como QR Code SVG
+/// (mesmo formato do modal Key Export do 9c-launcher oficial para importar no 9c M).
+#[tauri::command]
+fn export_keystore_qr(address: String) -> Result<String, String> {
+    let clean_addr = address
+        .trim()
+        .strip_prefix("0x")
+        .or_else(|| address.trim().strip_prefix("0X"))
+        .unwrap_or(address.trim());
+    if clean_addr.len() != 40 || !clean_addr.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Endereço inválido para Key Export.".into());
+    }
+    let keys = keystore::list_keys();
+    let found_path = keys
+        .into_iter()
+        .find(|(addr, _)| {
+            let a = addr.trim();
+            let a_clean = a.strip_prefix("0x").or_else(|| a.strip_prefix("0X")).unwrap_or(a);
+            a_clean.eq_ignore_ascii_case(clean_addr)
+        })
+        .map(|(_, path)| path);
+
+    let path = match found_path {
+        Some(p) => p,
+        None => return Err(format!("Arquivo keystore não encontrado para 0x{clean_addr}.")),
+    };
+
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Erro ao ler keystore: {e}"))?;
+    if !keystore::validate_keystore_json(&content) {
+        return Err("Arquivo keystore inválido (esperado Web3 Secret Storage v3).".into());
+    }
+
+    let code = qrcode::QrCode::new(content.trim().as_bytes())
+        .map_err(|e| format!("Erro ao gerar QR: {e}"))?;
+    let svg_xml = code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(240, 240)
+        .dark_color(qrcode::render::svg::Color("#000000"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build();
+    Ok(svg_xml)
+}
+
 pub fn append_log(line: &str) {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     let dir = std::path::PathBuf::from(&home).join(".config/nc-launcher-rs/logs");
@@ -556,6 +602,7 @@ fn main() {
             save_settings,
             open_path,
             manual_player_update,
+            export_keystore_qr,
         ])
         .on_window_event(|window, event| {
             // "Keep launcher on tray when closed": esconder em vez de fechar

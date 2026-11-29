@@ -3,7 +3,8 @@
 **Nine Chronicles launcher em Rust** — port do [planetarium/9c-launcher](https://github.com/planetarium/9c-launcher) (TypeScript/Electron) para Rust/Tauri.
 
 > **Licença e atribuição:** este projeto é um trabalho derivado de
-> `planetarium/9c-launcher` (GPL-3.0) e é distribuído sob **GPL-3.0**,
+> `planetarium/9c-launcher` (GPL-3.0) e é distribuído sob **GPL-3.0**
+> (veja [LICENSE](LICENSE) e [NOTICE](NOTICE)),
 > mesmo espírito do original: portar, melhorar e devolver ao ecossistema.
 > Nine Chronicles e Planetarium são marcas da Planetarium; este projeto é
 > um launcher alternativo da comunidade, sem afiliação oficial (por ora —
@@ -59,7 +60,7 @@ do próprio nó serve não depende de nenhum backend de terceiros.
 
 **P0 ✅** (2b895f7) — nc-core (bencodex completo, signer, keystore create/import/unlock, graphql, manifest) · nc-wallet (transferAsset + confirm) · CLI · **E2E validado contra nó local** (unsigned real 458 bytes → assinada 580 bytes verificada; adaptations de schema v200510 documentadas).
 
-**P1 ✅** (este) — **nc-game**: protocolo do player decifrado do TS (`latest.json` → tarball → extração nativa tar.gz → launch), download com progress streaming, reuso de tarball parcial (o TODO "continuous download" do TS), correção do bug de manifest deles (size idêntico para 3 plataformas), launch do binário `NineChronicles`. **Validado ao vivo: v51000000001 baixado (605MB), extraído e "em dia"**. **app/ Tauri 2**: UI enxuta (node selector com health, keystore unlock, carteira NCG com eventos de confirmação, game check/update/launch com barra de progresso) — AppImage + deb gerados e smoke-tested.
+**P1 ✅** (este) — **nc-game**: protocolo do player decifrado do TS (`latest.json` → tarball → extração nativa tar.gz → launch), download com progress streaming, reuso de tarball parcial (o TODO "continuous download" do TS), correção do bug de manifest deles (size idêntico para 3 plataformas), launch do binário `NineChronicles`. **Validado ao vivo: v51000000001 baixado (605MB), extraído e "em dia"**. **app/ Tauri 2**: UI alinhada ao `9c-launcher` oficial (Login, Lobby full-screen, Send NCG interplanetário + Swap WNCG, Key Export QR Code borrado com toggle, Settings completo com seletor de nós, idioma, tray e update manual, além de CSP restrita e `zeroize` na chave desbloqueada) — AppImage + deb gerados e smoke-tested.
 
 **Descobertas de schema/protocolo**: URL do player = `{base}/{netenv}/player/{path}` (sem o netenv → 403 do CDN); o `latest.json` deles declara o MESMO size para as 3 plataformas (bug de manifest) — o port confia no content_length do CDN; `publicKey` migrou para o actionTxQuery pai no headless v200510; `currency: NCG` obrigatório, máx 2 decimais; node selector com failover (selecionado → mesmo planeta → resto) e stale por planeta.
 

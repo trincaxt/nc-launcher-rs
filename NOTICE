@@ -1,0 +1,26 @@
+nc-launcher-rs — Third-Party & Attribution Notice
+===================================================
+
+1. Derivative Work (GNU GPL v3.0)
+---------------------------------
+This project is a Rust/Tauri port and derivative work of `planetarium/9c-launcher`:
+  https://github.com/planetarium/9c-launcher
+  Copyright (C) Planetarium Labs and contributors
+  Licensed under the GNU General Public License v3.0 (see LICENSE).
+
+In compliance with GPL-3.0, `nc-launcher-rs` is distributed under the same
+GNU General Public License v3.0.
+
+2. Trademarks & Non-Affiliation
+-------------------------------
+"Nine Chronicles", "Planetarium", and associated logos and character artwork
+are trademarks or copyrighted assets of Planetarium Labs.
+`nc-launcher-rs` is an independent, unofficial community launcher port and is
+not officially endorsed by or affiliated with Planetarium Labs.
+
+3. Visual Assets & Fonts (`app/ui/resources/`)
+----------------------------------------------
+- UI backgrounds, icons, and game logos in `app/ui/resources/` are derived
+  from `planetarium/9c-launcher` (`src/renderer/resources/`).
+- `app/ui/resources/Montserrat.ttf` is the Montserrat font family, licensed
+  under the SIL Open Font License, Version 1.1 (OFL-1.1).

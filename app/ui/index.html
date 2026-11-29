@@ -2,158 +2,383 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <title>Nine Chronicles — nc-launcher-rs</title>
-  <!--
-    ARTE DO LAUNCHER — onde mexer:
-    • Fundo/tema/cores: o bloco :root abaixo (--bg, --panel, --accent…) e o
-      painel .right (o gradiente + o watermark "NC" em .right::before/::after)
-    • Ícone da janela/taskbar/AppImage: app/src-tauri/icons/{icon,128x128,32x32}.png
-      (RGBA 256/128/32 — gerar com magick app.ico -resize N PNG32:nome.png)
-    • Título da janela: tauri.conf.json → app.windows[0].title
-  -->
+  <title>Nine Chronicles — nc-launcher-rs (Community Port)</title>
   <style>
+    @font-face {
+      font-family: 'Montserrat';
+      src: url('resources/Montserrat.ttf') format('truetype');
+      font-weight: 100 900;
+      font-style: normal;
+    }
     :root {
-      color-scheme: dark; /* selects/nativos escuros no WebKitGTK */
-      --bg: #0b0d17; --panel: #151824; --panel2: #1c2030;
-      --border: #2c3145; --fg: #e8eaf2; --muted: #8a90a5;
-      --accent: #2ee6a8; --purple: #5b3fd4; --purple2: #6c4fe0;
-      --error: #ff5c7a; --warn: #e8b34c;
+      color-scheme: dark;
+      --bg: #11131d;
+      --panel: rgba(22, 24, 34, 0.95);
+      --panel2: #1c2030;
+      --border: #2f3346;
+      --fg: #eef1f8;
+      --muted: #98a0b8;
+      --accent: #2ee6a8;
+      --accent2: #2ee6a8;
+      --purple: #583ce6;
+      --purple2: #694ef5;
+      --error: #ff5c7a;
+      --warn: #e8b34c;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
-    body { height: 100vh; display: flex; overflow: hidden; background: var(--bg); color: var(--fg);
-           font: 14px/1.5 system-ui, sans-serif; }
-    /* painel esquerdo (form) + painel direito (arte própria: gradiente estrelado) */
-    .left { width: 480px; min-width: 480px; background: var(--panel); padding: 40px 44px;
-            display: flex; flex-direction: column; position: relative; }
-    .right { flex: 1; position: relative; overflow: hidden;
-             background: url('art.jpg') center / cover no-repeat; }
-    .right::before { content: ""; position: absolute; inset: 0;
-      background-image:
-        radial-gradient(1px 1px at 20% 30%, #fff8 0, transparent 100%),
-        radial-gradient(1px 1px at 40% 70%, #fff6 0, transparent 100%),
-        radial-gradient(2px 2px at 60% 20%, #fff9 0, transparent 100%),
-        radial-gradient(1px 1px at 80% 50%, #fff7 0, transparent 100%),
-        radial-gradient(1.5px 1.5px at 30% 85%, #fff8 0, transparent 100%),
-        radial-gradient(1px 1px at 70% 80%, #fff5 0, transparent 100%),
-        radial-gradient(2px 2px at 90% 25%, #fff8 0, transparent 100%),
-        radial-gradient(1px 1px at 10% 60%, #fff6 0, transparent 100%);
-      background-size: 900px 700px; }
-    .right::after { content: "NC"; position: absolute; right: 48px; bottom: 28px;
-      font-size: 140px; font-weight: 800; color: #ffffff10; letter-spacing: -6px; }
-    .planet-badge { position: absolute; top: 24px; right: 32px; background: #0b0d17cc;
-      border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px;
-      font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
+    body {
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg) url('resources/bg.jpg') center / cover no-repeat fixed;
+      color: var(--fg);
+      font: 14px/1.5 'Montserrat', system-ui, sans-serif;
+      position: relative;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at 58% 45%, rgba(16, 18, 28, 0.22), rgba(10, 12, 20, 0.82));
+      pointer-events: none;
+      z-index: 0;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    input, select { user-select: text; font-family: inherit; }
+
+    /* Badge do planeta no topo direito */
+    .planet-badge {
+      position: fixed;
+      top: 22px;
+      right: 28px;
+      z-index: 4;
+      background: rgba(16, 18, 28, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      backdrop-filter: blur(6px);
+    }
     .planet-badge b { color: var(--fg); }
-    h1 { color: var(--accent); font-size: 34px; margin-bottom: 26px; font-weight: 800; }
-    label { display: block; font-size: 11px; color: var(--muted); margin: 16px 0 6px; }
+
+    /* TELA DE LOGIN (painel esquerdo estilo 9C oficial) */
+    #login-view {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 440px;
+      z-index: 3;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 38px 40px;
+      display: flex;
+      flex-direction: column;
+      backdrop-filter: blur(10px);
+    }
+    .login-logo { height: 34px; width: auto; object-fit: contain; align-self: flex-start; margin-bottom: 14px; }
+    #login-view h1 { color: var(--accent); font-size: 30px; margin-bottom: 18px; font-weight: 800; }
+    label { display: block; font-size: 11px; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
     .field { position: relative; }
-    select, input { width: 100%; background: var(--bg); color: var(--fg);
-      border: 1px solid var(--border); border-radius: 6px; padding: 11px 12px;
-      font-size: 14px; outline: none; }
-    /* seta própria + fundo escuro garantido (WebKitGTK pinta select de branco
-       sem o appearance:none + color-scheme) */
+    select, input {
+      width: 100%;
+      background: #141620;
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 11px 12px;
+      font-size: 14px;
+      outline: none;
+    }
     select {
       appearance: none; -webkit-appearance: none;
       background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'><path d='M1 1l5 5 5-5' stroke='%238a90a5' stroke-width='2' fill='none'/></svg>");
-      background-repeat: no-repeat; background-position: right 12px center;
+      background-repeat: no-repeat;
+      background-position: right 12px center;
       padding-right: 34px;
     }
-    select option { background: var(--panel); color: var(--fg); }
+    select option { background: #181a24; color: var(--fg); }
     select:focus, input:focus { border-color: var(--accent2); }
-    .btn-login { width: 100%; background: var(--purple); color: #fff; border: none;
-      border-radius: 6px; padding: 14px; font-size: 16px; font-weight: 800;
-      letter-spacing: 2px; cursor: pointer; margin-top: 22px; }
+    .btn-login {
+      width: 100%;
+      background: var(--purple);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 14px;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      cursor: pointer;
+      margin-top: 22px;
+      transition: background 0.15s;
+    }
     .btn-login:hover { background: var(--purple2); }
     .btn-login:disabled { opacity: .5; cursor: default; }
-    .forgot { text-align: center; color: var(--muted); font-size: 12px; margin-top: 12px;
-      text-decoration: underline; cursor: pointer; }
-    .statusline { margin-top: auto; font-family: ui-monospace, monospace;
-      font-size: 12px; color: var(--muted); line-height: 1.7; }
+    .forgot {
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 12px;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .statusline {
+      margin-top: auto;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.7;
+    }
     .statusline b { color: var(--fg); }
     .error { color: var(--error); font-size: 12px; margin-top: 10px; min-height: 16px; }
 
-    /* menu lateral direito (estilo do oficial) */
-    .menu { position: absolute; right: 0; top: 50%; transform: translateY(-50%);
-      background: var(--panel); border: 1px solid var(--border); border-radius: 6px 0 0 6px;
-      display: none; flex-direction: column; min-width: 220px; }
-    .menu.show { display: flex; }
-    .menu button { background: none; border: none; color: var(--fg); text-align: left;
-      padding: 14px 20px; font-size: 14px; cursor: pointer; border-bottom: 1px solid var(--border); }
-    .menu button:last-child { border-bottom: none; }
-    .menu button:hover { background: var(--panel2); }
-    .gear { position: absolute; right: 20px; bottom: 20px; width: 44px; height: 44px;
-      border-radius: 8px; background: var(--panel); border: 1px solid var(--border);
-      color: var(--fg); font-size: 20px; cursor: pointer; }
+    /* Engrenagem no canto inferior direito (usada na tela de Login) */
+    .gear {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 4;
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      background: rgba(24, 26, 36, 0.9);
+      border: 1px solid var(--border);
+      color: var(--fg);
+      font-size: 20px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
     .gear:hover { border-color: var(--accent2); }
 
+    /* TELA DO LOBBY FULL-SCREEN (HUD igual ao oficial) */
+    #lobby-view {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      display: none;
+    }
+    .hud-top-left {
+      position: absolute;
+      top: 26px;
+      left: 34px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .addr-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      background: rgba(16, 18, 28, 0.65);
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.1);
+      backdrop-filter: blur(6px);
+      transition: border-color 0.15s;
+    }
+    .addr-row:hover { border-color: var(--accent); }
+    .ncg-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-left: 4px;
+      font-size: 22px;
+      font-weight: 800;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.75);
+    }
+
+    .hud-bottom-left {
+      position: absolute;
+      bottom: 26px;
+      left: 34px;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.7;
+      text-shadow: 0 1px 6px rgba(0,0,0,0.8);
+    }
+    .hud-bottom-left b { color: var(--fg); }
+
+    .bottom-center {
+      position: absolute;
+      bottom: 38px;
+      left: 50%;
+      transform: translateX(-50%);
+      text-align: center;
+      width: 300px;
+    }
+    .start-btn {
+      width: 100%;
+      padding: 15px 24px;
+      background: var(--purple);
+      border: none;
+      border-radius: 6px;
+      color: #fff;
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+      transition: background 0.15s;
+    }
+    .start-btn:hover { background: var(--purple2); }
+    .start-btn:disabled { opacity: .5; cursor: default; }
+
+    /* Menu lateral direito igual ao oficial */
+    .menu {
+      position: fixed;
+      right: 24px;
+      bottom: 80px;
+      z-index: 4;
+      background: rgba(24, 26, 36, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: none;
+      flex-direction: column;
+      min-width: 215px;
+      padding: 6px 0;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+    }
+    .menu.show { display: flex; }
+    .menu.lobby-pinned { display: flex; bottom: 36px; }
+    .menu button {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: none;
+      border: none;
+      color: #d6dceb;
+      text-align: left;
+      padding: 12px 18px;
+      font-size: 13px;
+      font-family: inherit;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .menu button:hover { background: rgba(255,255,255,0.06); color: #fff; }
+    .menu button img { width: 18px; height: 18px; object-fit: contain; opacity: 0.9; }
+    .menu-sep { height: 1px; background: var(--border); margin: 4px 14px; }
+
     /* overlays */
-    .overlay { position: fixed; inset: 0; background: #000000b0; display: none;
-      align-items: center; justify-content: center; }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      background: #000000b5;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(3px);
+    }
     .overlay.show { display: flex; }
-    .ov-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-      padding: 28px; width: 460px; max-height: 82vh; overflow-y: auto; }
-    .ov-panel h2 { color: var(--accent2); font-size: 16px; margin-bottom: 14px; }
-    .ov-close { float: right; background: none; border: none; color: var(--muted);
-      font-size: 18px; cursor: pointer; }
+    .ov-panel {
+      background: #181a24;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 28px;
+      width: 460px;
+      max-height: 84vh;
+      overflow-y: auto;
+      box-shadow: 0 18px 48px rgba(0,0,0,0.7);
+    }
+    .ov-panel h2 { color: var(--accent2); font-size: 18px; margin-bottom: 14px; }
+    .ov-close {
+      float: right;
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 18px;
+      cursor: pointer;
+    }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     td, th { padding: 6px 4px; text-align: left; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 500; }
     .ok { color: var(--accent); } .err { color: var(--error); } .stale { color: var(--warn); }
-    .mono { font-family: ui-monospace, monospace; }
-    .btn-purple { background: var(--purple); color: #fff; border: none; border-radius: 6px;
-      padding: 10px 16px; font-weight: 700; cursor: pointer; margin-top: 14px; width: 100%; }
-    .progress { height: 10px; background: var(--bg); border-radius: 5px; margin-top: 12px;
-      overflow: hidden; display: none; }
+    .btn-purple {
+      background: var(--purple);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 11px 16px;
+      font-weight: 700;
+      cursor: pointer;
+      margin-top: 14px;
+      width: 100%;
+    }
+    .btn-purple:hover { background: var(--purple2); }
+    .progress { height: 8px; background: #0e1018; border-radius: 5px; margin-top: 10px; overflow: hidden; display: none; }
     .progress > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
-    input, select { user-select: text; }
     .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
-    .tab { flex: 1; background: var(--panel2); color: var(--muted); border: 1px solid var(--border);
-           border-radius: 6px; padding: 10px; font-weight: 700; cursor: pointer; margin: 0; }
-    .tab.active { background: var(--panel2); color: var(--fg); border-color: var(--accent2); }
-    .lbl { font-weight: 700; margin: 12px 0 4px; }
+    .tab {
+      flex: 1;
+      background: var(--panel2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab.active { color: var(--fg); border-color: var(--accent2); }
+    .lbl { font-weight: 700; margin: 12px 0 4px; font-size: 13px; }
     .hint { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
     .hint-inline { font-weight: 400; font-size: 12px; color: var(--muted); }
     .warn2 { font-size: 12px; color: var(--warn); margin-top: 6px; }
     .swap-est { font-size: 13px; color: var(--accent); margin-top: 8px; min-height: 18px; }
     .set-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
     .adv-links { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
-    .adv { background: none; border: none; color: var(--fg); text-align: left;
-           font-size: 13px; cursor: pointer; padding: 2px 0; text-decoration: underline; }
+    .adv {
+      background: none;
+      border: none;
+      color: var(--fg);
+      text-align: left;
+      font-size: 13px;
+      cursor: pointer;
+      padding: 2px 0;
+      text-decoration: underline;
+    }
     .adv:hover { color: var(--accent2); }
-    .adv-manual { background: none; border: none; color: var(--fg); text-align: left;
-                  font-size: 13px; cursor: pointer; padding: 2px 0; margin-top: 10px;
-                  text-decoration: underline; }
+    .adv-manual {
+      background: none;
+      border: none;
+      color: var(--fg);
+      text-align: left;
+      font-size: 13px;
+      cursor: pointer;
+      padding: 2px 0;
+      margin-top: 10px;
+      text-decoration: underline;
+    }
     .adv-manual:hover { color: var(--accent2); }
     .check { font-size: 13px; color: var(--fg); }
+    #pane-swap { display: none; }
   </style>
 </head>
 <body>
-  <div class="left">
+  <div class="planet-badge">
+    planet: <b id="badge-planet">-</b><br/>
+    grpc: <b id="badge-grpc">-</b>
+  </div>
+
+  <!-- TELA DE LOGIN -->
+  <div id="login-view">
+    <img class="login-logo" src="resources/nine-chronicles-logo.png" alt="Nine Chronicles" />
     <h1>Login</h1>
-
-    <div id="login-view">
-      <label>Planet</label>
-      <div class="field"><select id="planet-select"></select></div>
-      <label>Address</label>
-      <div class="field"><select id="key-select"></select></div>
-      <label>Password</label>
-      <div class="field"><input type="password" id="password" placeholder="Password" /></div>
-      <button class="btn-login" id="btn-login">LOGIN</button>
-      <div class="forgot">Forgot password?</div>
-      <div class="error" id="login-error"></div>
-    </div>
-
-    <div id="lobby-view" style="display:none">
-      <h1 style="font-size:26px">Lobby</h1>
-      <div style="font-size:13px;color:var(--muted)">Conectado como</div>
-      <div class="mono" id="lobby-address" style="margin-bottom:6px"></div>
-      <div style="font-size:22px;font-weight:800"><span id="balance">—</span>
-        <span style="font-size:12px;color:var(--muted)">NCG</span></div>
-      <button class="btn-login" id="btn-launch" style="letter-spacing:0">▶ JOGAR</button>
-      <div class="progress" id="dl-progress"><div id="dl-bar"></div></div>
-      <div class="error" id="game-msg" style="min-height:18px"></div>
-      <button class="btn-login" id="btn-logout" style="background:var(--panel2);color:var(--fg);border:1px solid var(--border);font-size:13px;letter-spacing:0">Sair da conta</button>
-    </div>
+    <label>Planet</label>
+    <div class="field"><select id="planet-select"></select></div>
+    <label>Address</label>
+    <div class="field"><select id="key-select"></select></div>
+    <label>Password</label>
+    <div class="field"><input type="password" id="password" placeholder="Password" /></div>
+    <button class="btn-login" id="btn-login">LOGIN</button>
+    <div class="forgot">Forgot password?</div>
+    <div class="error" id="login-error"></div>
 
     <div class="statusline">
       node: <b id="st-node">…</b><br/>
@@ -162,111 +387,153 @@
     </div>
   </div>
 
-  <div class="right">
-    <div class="planet-badge">
-      planet: <b id="badge-planet">-</b><br/>
-      grpc: <b id="badge-grpc">-</b>
-    </div>
-    <button class="gear" id="btn-gear" title="Settings">⚙</button>
-    <div class="menu" id="side-menu">
-      <button id="menu-send">✦ Send NCG</button>
-      <button id="menu-explorer">⧉ Explorer</button>
-      <button id="menu-discord">◉ Discord</button>
-      <button id="menu-settings">⚙ Settings</button>
-    </div>
-
-    <!-- overlay: send NCG (abas user/swap — paridade do TransferAssetOverlay) -->
-    <div class="overlay" id="ov-send">
-      <div class="ov-panel" style="width:520px">
-        <button class="ov-close" data-close="ov-send">✕</button>
-        <h2 style="color:var(--accent);font-size:22px">Send NCG</h2>
-        <div class="tabs">
-          <button class="tab active" id="tab-user">Send other user</button>
-          <button class="tab" id="tab-swap">Swap to WNCG</button>
-        </div>
-
-        <!-- aba: enviar para usuário (mesmo ou outro planeta) -->
-        <div id="pane-user">
-          <div class="lbl">Target Planet</div>
-          <div class="hint">Select target planet to transfer.</div>
-          <select id="target-planet"></select>
-          <div id="interplanetary-warn" class="warn2" style="display:none">
-            ⚠ Interplanetary transfer — o NCG vai para o bridge agent e é
-            repassado ao destinatário final no planeta de destino.
-          </div>
-          <div class="lbl">User Address</div>
-          <div class="hint">Enter the Nine Chronicle user address. <span class="err">Not the ETH address.</span></div>
-          <input id="recipient" placeholder="0x…" />
-          <div class="lbl">NCG Amount <span class="hint-inline" id="balance-hint"></span></div>
-          <input id="amount" placeholder="0.00" />
-          <div class="lbl">Memo <span class="hint-inline"><span id="memo-count">0/80</span></span></div>
-          <input id="memo" maxlength="80" />
-        </div>
-
-        <!-- aba: swap para WNCG (fora do jogo) -->
-        <div id="pane-swap" style="display:none">
-          <div class="lbl">ETH Address</div>
-          <div class="hint">Enter the ETH Address to receive WNCG.</div>
-          <input id="eth-address" placeholder="0x…" />
-          <div class="lbl">NCG Amount <span class="hint-inline">(100 – 100.000 NCG)</span></div>
-          <input id="swap-amount" placeholder="0.00" />
-          <div class="swap-est" id="swap-estimate">—</div>
-        </div>
-
-        <button class="btn-purple" id="btn-send">Send</button>
-        <div class="error mono" id="tx-status"></div>
+  <!-- TELA DO LOBBY (IDÊNTICA AO OFICIAL) -->
+  <div id="lobby-view">
+    <div class="hud-top-left">
+      <div class="addr-row" id="btn-export-qr" title="Copiar endereço e abrir Key Export QR">
+        <img src="resources/icons/9c.png" alt="" style="width:18px;height:18px" />
+        <span class="mono" id="lobby-address" style="font-size:14px;font-weight:600"></span>
+        <img src="resources/export-icon.png" alt="QR" style="width:16px;height:16px;opacity:0.85" />
+      </div>
+      <div class="ncg-row">
+        <img src="resources/gold.png" alt="NCG" style="width:24px;height:24px" />
+        <span id="balance">—</span>
+        <span style="font-size:12px;color:var(--muted);font-weight:600">NCG</span>
       </div>
     </div>
 
-    <!-- overlay: settings (paridade do SettingsOverlay original) -->
-    <div class="overlay" id="ov-settings">
-      <div class="ov-panel" style="width:560px">
-        <button class="ov-close" data-close="ov-settings">✕</button>
-        <h2 style="color:var(--accent);font-size:22px">Settings</h2>
+    <div class="hud-bottom-left">
+      node: <b id="lobby-node">…</b><br/>
+      tip: <b id="lobby-tip">…</b><br/>
+      version: <b id="lobby-ver">…</b>
+    </div>
 
-        <div class="set-grid">
-          <div>
-            <div class="lbl">Language</div>
-            <div class="hint">Select the language you want.</div>
-            <select id="set-language">
-              <option value="en">English</option>
-              <option value="pt-BR">Português (Brasil)</option>
-              <option value="ko">한국어</option>
-              <option value="ja">日本語</option>
-            </select>
-          </div>
-          <div>
-            <div class="lbl">User Interface</div>
-            <label class="check" style="display:flex;gap:8px;align-items:center;margin-top:8px">
-              <input type="checkbox" id="set-tray" style="width:auto" />
-              Keep launcher on tray when closed
-            </label>
-          </div>
-        </div>
+    <div class="bottom-center">
+      <button class="start-btn" id="btn-launch">▶ JOGAR</button>
+      <div class="progress" id="dl-progress"><div id="dl-bar"></div></div>
+      <div class="error" id="game-msg" style="min-height:18px"></div>
+    </div>
+  </div>
 
-        <div class="lbl" style="margin-top:20px">Advanced</div>
-        <div class="adv-links">
-          <button class="adv" data-open="logs">🔗 Open Log Folder</button>
-          <button class="adv" data-open="keystore">🔗 Open keystore Folder</button>
-          <button class="adv" data-open="config">🔗 Open config file</button>
-        </div>
-        <button class="adv-manual" id="btn-manual-update">⟳ Manual Player Update</button>
-        <div class="progress" id="set-dl-progress"><div id="set-dl-bar"></div></div>
-        <div class="hint" id="set-update-status"></div>
+  <button class="gear" id="btn-gear" title="Menu / Settings">⚙</button>
+  <div class="menu" id="side-menu">
+    <button id="menu-send"><img src="resources/icons/exchange.png" alt="" /> Send NCG</button>
+    <button id="menu-explorer"><img src="resources/block-explorer-logo.png" alt="" /> Explorer</button>
+    <button id="menu-discord"><img src="resources/icons/discord.png" alt="" /> Discord</button>
+    <div class="menu-sep"></div>
+    <button id="btn-logout" style="display:none"><img src="resources/icons/refresh.png" alt="" /> Restart / Sair</button>
+    <button id="menu-settings"><img src="resources/icons/settings.png" alt="" /> Settings</button>
+  </div>
 
-        <button class="btn-purple" id="btn-save-settings">Save</button>
-        <div style="margin-top:14px;font-size:12px;color:var(--muted)">
-          Launcher version: <span id="launcher-version">…</span>
-        </div>
+  <!-- overlay: Key Export QR Code -->
+  <div class="overlay" id="ov-qr">
+    <div class="ov-panel" style="width:380px;text-align:center">
+      <button class="ov-close" data-close="ov-qr">✕</button>
+      <h2 style="color:var(--accent);font-size:24px;margin-bottom:16px">Key Export</h2>
+      <div style="background:#fff;padding:16px;border-radius:12px;display:inline-block;overflow:hidden">
+        <div id="qr-container" style="filter:blur(8px);transition:filter .2s;line-height:0"></div>
+      </div>
+      <div style="margin-top:16px;font-size:13px;color:var(--fg);line-height:1.6">
+        This is Encrypted Key.<br/>
+        Do Not Show Your Key to Others.
+      </div>
+      <button id="btn-toggle-qr" style="margin-top:16px;background:transparent;color:var(--fg);
+        border:1px solid var(--border);border-radius:6px;padding:10px 18px;font-size:12px;
+        letter-spacing:1px;cursor:pointer">SHOW / HIDE QR CODE</button>
+    </div>
+  </div>
 
-        <h2 style="margin-top:22px">Nodes</h2>
-        <table id="node-table">
-          <thead><tr><th>nó</th><th>ms</th><th>tip</th><th></th></tr></thead>
-          <tbody></tbody>
-        </table>
-        <div style="margin-top:10px;font-size:11px;color:var(--muted)">
-          clique numa linha para usar aquele nó (failover: selecionado → mesmo planeta → resto)
+  <!-- overlay: send NCG (abas user/swap — paridade do TransferAssetOverlay) -->
+  <div class="overlay" id="ov-send">
+    <div class="ov-panel" style="width:520px">
+      <button class="ov-close" data-close="ov-send">✕</button>
+      <h2 style="color:var(--accent);font-size:22px">Send NCG</h2>
+      <div class="tabs">
+        <button class="tab active" id="tab-user">Send other user</button>
+        <button class="tab" id="tab-swap">Swap to WNCG</button>
+      </div>
+
+      <!-- aba: enviar para usuário (mesmo ou outro planeta) -->
+      <div id="pane-user">
+        <div class="lbl">Target Planet</div>
+        <div class="hint">Select target planet to transfer.</div>
+        <select id="target-planet"></select>
+        <div id="interplanetary-warn" class="warn2" style="display:none">
+          ⚠ Interplanetary transfer — o NCG vai para o bridge agent e é
+          repassado ao destinatário final no planeta de destino.
         </div>
+        <div class="lbl">User Address</div>
+        <div class="hint">Enter the Nine Chronicle user address. <span class="err">Not the ETH address.</span></div>
+        <input id="recipient" placeholder="0x…" />
+        <div class="lbl">NCG Amount <span class="hint-inline" id="balance-hint"></span></div>
+        <input id="amount" placeholder="0.00" />
+        <div class="lbl">Memo <span class="hint-inline"><span id="memo-count">0/80</span></span></div>
+        <input id="memo" maxlength="80" />
+      </div>
+
+      <!-- aba: swap para WNCG (fora do jogo) -->
+      <div id="pane-swap" style="display:none">
+        <div class="lbl">ETH Address</div>
+        <div class="hint">Enter the ETH Address to receive WNCG.</div>
+        <input id="eth-address" placeholder="0x…" />
+        <div class="lbl">NCG Amount <span class="hint-inline">(100 – 100.000 NCG)</span></div>
+        <input id="swap-amount" placeholder="0.00" />
+        <div class="swap-est" id="swap-estimate">—</div>
+      </div>
+
+      <button class="btn-purple" id="btn-send">Send</button>
+      <div class="error mono" id="tx-status"></div>
+    </div>
+  </div>
+
+  <!-- overlay: settings (paridade do SettingsOverlay original + seletor de nós no Settings) -->
+  <div class="overlay" id="ov-settings">
+    <div class="ov-panel" style="width:560px">
+      <button class="ov-close" data-close="ov-settings">✕</button>
+      <h2 style="color:var(--accent);font-size:22px">Settings</h2>
+
+      <div class="set-grid">
+        <div>
+          <div class="lbl">Language</div>
+          <div class="hint">Select the language you want.</div>
+          <select id="set-language">
+            <option value="en">English</option>
+            <option value="pt-BR">Português (Brasil)</option>
+            <option value="ko">한국어</option>
+            <option value="ja">日本語</option>
+          </select>
+        </div>
+        <div>
+          <div class="lbl">User Interface</div>
+          <label class="check" style="display:flex;gap:8px;align-items:center;margin-top:8px">
+            <input type="checkbox" id="set-tray" style="width:auto" />
+            Keep launcher on tray when closed
+          </label>
+        </div>
+      </div>
+
+      <div class="lbl" style="margin-top:20px">Advanced</div>
+      <div class="adv-links">
+        <button class="adv" data-open="logs">🔗 Open Log Folder</button>
+        <button class="adv" data-open="keystore">🔗 Open keystore Folder</button>
+        <button class="adv" data-open="config">🔗 Open config file</button>
+      </div>
+      <button class="adv-manual" id="btn-manual-update">⟳ Manual Player Update</button>
+      <div class="progress" id="set-dl-progress"><div id="set-dl-bar"></div></div>
+      <div class="hint" id="set-update-status"></div>
+
+      <button class="btn-purple" id="btn-save-settings">Save</button>
+      <div style="margin-top:14px;font-size:12px;color:var(--muted)">
+        Launcher version: <span id="launcher-version">…</span>
+      </div>
+
+      <h2 style="margin-top:22px">Nodes</h2>
+      <table id="node-table">
+        <thead><tr><th>nó</th><th>ms</th><th>tip</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div style="margin-top:10px;font-size:11px;color:var(--muted)">
+        clique numa linha para usar aquele nó (failover: selecionado → mesmo planeta → resto)
       </div>
     </div>
   </div>
