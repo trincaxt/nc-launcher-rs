@@ -7,18 +7,36 @@ use std::time::Duration;
 
 pub const MANIFEST_URL: &str = "https://planets.nine-chronicles.com/planets/";
 const HEADLESS_GQL_KEY: &str = "headless.gql";
+const HEADLESS_GRPC_KEY: &str = "headless.grpc";
+
+/// URL do registry (vai em `--planet-registry-url`).
+pub const REGISTRY_URL: &str = MANIFEST_URL;
 
 #[derive(Debug, Clone)]
 pub struct RpcNode {
+    /// Nome do planeta do manifest (ex.: "odin").
     pub name: String,
+    /// ID do planeta (ex.: "0x000000000000" Odin) — o jogo usa em
+    /// `--selected-planet-id`.
+    pub planet_id: String,
+    /// `headless.gql[i]` — o launcher consulta por GraphQL.
     pub gql_endpoint: String,
+    /// `headless.grpc[i]` (PAREADO POR ÍNDICE com o gql) — o JOGO conecta aqui.
+    pub grpc_endpoint: String,
+    /// `genesisUri` do planeta (vai em `--genesis-block-path`).
+    pub genesis_uri: Option<String>,
+    /// 0 = odin, 1 = heimdall, 2 = thor, -1 = desconhecido.
     pub chain_id: i32,
 }
 
 #[derive(Debug, Deserialize)]
 struct PlanetDto {
     #[serde(default)]
+    id: String,
+    #[serde(default)]
     name: String,
+    #[serde(rename = "genesisUri", default)]
+    genesis_uri: Option<String>,
     #[serde(rename = "rpcEndpoints", default)]
     rpc_endpoints: Option<std::collections::HashMap<String, Vec<String>>>,
 }
@@ -53,17 +71,25 @@ pub async fn get_nodes() -> Result<Vec<RpcNode>> {
 
     let mut nodes = Vec::new();
     for planet in planets {
-        let Some(endpoints) = planet
-            .rpc_endpoints
-            .as_ref()
-            .and_then(|m| m.get(HEADLESS_GQL_KEY))
-        else {
+        let Some(rpc) = planet.rpc_endpoints.as_ref() else {
             continue;
         };
-        for endpoint in endpoints {
+        let Some(gql_list) = rpc.get(HEADLESS_GQL_KEY) else {
+            continue;
+        };
+        // headless.gql[i] ↔ headless.grpc[i]: PAREADOS POR ÍNDICE (o TS exige
+        // mesmo length e casa por índice — é por eles que o jogo conecta)
+        let grpc_list = rpc
+            .get(HEADLESS_GRPC_KEY)
+            .cloned()
+            .unwrap_or_default();
+        for (i, gql) in gql_list.iter().enumerate() {
             nodes.push(RpcNode {
                 name: planet.name.clone(),
-                gql_endpoint: endpoint.clone(),
+                planet_id: planet.id.clone(),
+                gql_endpoint: gql.clone(),
+                grpc_endpoint: grpc_list.get(i).cloned().unwrap_or_default(),
+                genesis_uri: planet.genesis_uri.clone(),
                 chain_id: chain_id_of(&planet.name),
             });
         }

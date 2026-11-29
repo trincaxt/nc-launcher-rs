@@ -155,12 +155,21 @@ async fn get_status(state: State<'_, AppState>) -> Result<serde_json::Value, Str
         }
         None => "0".into(),
     };
+    // versão do APV do nó (a linha "version: v200510" do rodapé do oficial)
+    let apv_version: serde_json::Value = match nodes::find_selected_node().await.ok().flatten() {
+        Some(node) => match nc_game::fetch_full_apv(&node.gql_endpoint).await {
+            Ok(full) => json!(format!("v{}", full.split('/').next().unwrap_or("?"))),
+            Err(_) => json!(null),
+        },
+        None => json!(null),
+    };
     Ok(json!({
         "tip": tip,
         "endpoint": endpoint,
         "address": address,
         "nonce": nonce,
         "balance": balance,
+        "apvVersion": apv_version,
     }))
 }
 
@@ -261,12 +270,35 @@ async fn game_update(app: tauri::AppHandle) -> Result<serde_json::Value, String>
     Ok(json!({ "version": version }))
 }
 
+/// Launch do jogo com os args EXATOS de `game.ts startGame`: a private key,
+/// rpc-client no nó selecionado (host do gql + porta do grpc PAREADO),
+/// planet-id, genesis-uri do planeta, APV completo e registry URL.
 #[tauri::command]
-fn game_launch(state: State<'_, AppState>, args: Option<Vec<String>>) -> Result<serde_json::Value, String> {
-    // garante que a sessão existe (o jogo precisa saber a chain) — mas o launch
-    // em si não exige login, como no launcher original
-    let _ = session_of(&state).is_ok();
-    let args = args.unwrap_or_default();
+async fn game_launch(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let session = session_of(&state)?;
+    let node = nodes::find_selected_node()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "nenhum nó selecionado".to_string())?;
+    let app_protocol_version = nc_game::fetch_full_apv(&node.gql_endpoint)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let ctx = nc_game::GameLaunchContext {
+        private_key_hex: hex::encode(session.key.to_bytes()),
+        planet_id: node.planet_id.clone(),
+        rpc_server_host: nc_game::url_host(&node.gql_endpoint).map_err(|e| e.to_string())?,
+        rpc_server_port: nc_game::grpc_port(&node.grpc_endpoint).map_err(|e| e.to_string())?,
+        genesis_block_path: node
+            .genesis_uri
+            .clone()
+            .unwrap_or_else(|| "https://release.nine-chronicles.com/genesis-block-9c-main".into()),
+        app_protocol_version,
+        planet_registry_url: nc_core::manifest::REGISTRY_URL.to_string(),
+        language: "en".to_string(),
+    };
+    let args = nc_game::build_launch_args(&ctx);
+    // nunca logar os args (têm a private key)
     let child = nc_game::launch(nc_game::Channel::Main, &args).map_err(|e| e.to_string())?;
     Ok(json!({ "pid": child.id() }))
 }
@@ -286,6 +318,7 @@ fn main() {
             game_update,
             game_launch,
         ])
+        .on_window_event(|_window, _event| {})
         .run(tauri::generate_context!())
         .expect("falha ao iniciar o nc-launcher-rs");
 }

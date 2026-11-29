@@ -109,6 +109,18 @@ pub async fn health_check_all() -> Vec<NodeHealth> {
     out
 }
 
+/// O RpcNode COMPLETO do nó selecionado (config) — com grpc pareado,
+/// planet_id e genesis_uri, para montar os args de launch do jogo.
+pub async fn find_selected_node() -> Result<Option<manifest::RpcNode>> {
+    let config = config::load();
+    let all = manifest::get_nodes().await?;
+    let Some(selected) = config.selected_endpoint else {
+        return Ok(all.into_iter().next());
+    };
+    let found = all.iter().find(|n| n.gql_endpoint == selected).cloned();
+    Ok(found.or_else(|| all.into_iter().next()))
+}
+
 /// Endpoint atualmente selecionado (config), ou o melhor nó do manifest.
 pub async fn current_endpoint() -> Result<(String, i32)> {
     let config = config::load();

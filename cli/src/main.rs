@@ -317,7 +317,7 @@ async fn run_game(args: &[String]) -> Result<i32> {
         }
         Some("apv") => {
             let endpoint = resolve_endpoint(&opts).await?;
-            let apv = nc_game::fetch_apv(&endpoint).await?;
+            let apv = nc_game::fetch_full_apv(&endpoint).await?;
             println!("APV do nó: {apv}");
             Ok(0)
         }

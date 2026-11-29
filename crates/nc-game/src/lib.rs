@@ -294,23 +294,130 @@ fn extract_tar_gz(tarball: &std::path::Path, dest: &std::path::Path) -> Result<(
 // launch
 // ---------------------------------------------------------------------
 
-/// Versão do APV do nó conectado (`nodeStatus.appProtocolVersion`) — o jogo
-/// usa para se alinhar à chain. Formato: `{version}/{addr}/{sig}/{extra-b64}`.
-pub async fn fetch_apv(endpoint: &str) -> Result<String> {
+/// APV COMPLETO do nó — `{version}/{signer}/{b64(sig)}/{extra}` — exatamente o
+/// formato `AppProtocolVersion.ToString()` do Libplanet (o que vai em
+/// `--app-protocol-version`). O GraphQL devolve signature em HEX; o APV usa
+/// BASE64. Extra já vem b64. Testado contra o paste do usuário (v200510).
+pub async fn fetch_full_apv(endpoint: &str) -> Result<String> {
     let client = nc_core::graphql::GraphQLClient::new(endpoint)?;
     let data = client
-        .query("{ nodeStatus { appProtocolVersion { version extra } } }", serde_json::Value::Null)
+        .query(
+            "{ nodeStatus { appProtocolVersion { version signer signature extra } } }",
+            serde_json::Value::Null,
+        )
         .await?;
-    let version = data
-        .pointer("/nodeStatus/appProtocolVersion/version")
+    let apv = data
+        .pointer("/nodeStatus/appProtocolVersion")
+        .ok_or_else(|| anyhow!("appProtocolVersion ausente"))?;
+    let version = apv
+        .get("version")
         .and_then(|v| v.as_i64())
         .ok_or_else(|| anyhow!("APV sem version"))?;
-    // o extra é o b64 do metadata bencodex (du9:timestampu10:...)
-    let extra = data
-        .pointer("/nodeStatus/appProtocolVersion/extra")
+    let signer = apv
+        .get("signer")
         .and_then(|v| v.as_str())
-        .unwrap_or("");
-    Ok(format!("{version}/{extra}"))
+        .unwrap_or_default()
+        .trim_start_matches("0x")
+        .to_string();
+    let sig_hex = apv
+        .get("signature")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let sig_bytes = hex::decode(sig_hex).context("signature do APV não é hex")?;
+    // Libplanet AppProtocolVersion.ToString(): base64 com '/' → '.' (a barra
+    // é o separador do token). O extra do GraphQL é HEX do metadata bencodex
+    // (não b64!) — mesmo tratamento.
+    let sig_b64 = base64_std(&sig_bytes).replace('/', ".");
+    let extra = match apv.get("extra").and_then(|v| v.as_str()) {
+        Some(hex_extra) if !hex_extra.is_empty() => {
+            let extra_bytes = hex::decode(hex_extra).context("extra do APV não é hex")?;
+            base64_std(&extra_bytes).replace('/', ".")
+        }
+        _ => String::new(),
+    };
+
+    Ok(match extra.is_empty() {
+        true => format!("{version}/{signer}/{sig_b64}"),
+        false => format!("{version}/{signer}/{sig_b64}/{extra}"),
+    })
+}
+
+/// base64 padrão (mesmo esquema do token do 9capi).
+fn base64_std(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | (b[2] as u32);
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { TABLE[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// Contexto de launch — paridade dos args de `game.ts startGame`.
+pub struct GameLaunchContext {
+    /// hex SEM 0x da private key (o launcher original passa a chave no argv do
+    /// processo do jogo — mesma prática, documentada).
+    pub private_key_hex: String,
+    pub planet_id: String,
+    /// host do gqlUrl do nó selecionado (só o host, sem porta/protocolo).
+    pub rpc_server_host: String,
+    /// porta do grpcUrl PAREADO do mesmo nó.
+    pub rpc_server_port: u16,
+    /// genesisUri do planeta.
+    pub genesis_block_path: String,
+    /// APV completo (fetch_full_apv).
+    pub app_protocol_version: String,
+    pub planet_registry_url: String,
+    pub language: String,
+}
+
+/// `initializePlayerArgs` de game.ts — a lista EXATA de argumentos.
+pub fn build_launch_args(ctx: &GameLaunchContext) -> Vec<String> {
+    vec![
+        format!("--private-key={}", ctx.private_key_hex),
+        "--rpc-client".to_string(),
+        format!("--rpc-server-host={}", ctx.rpc_server_host),
+        format!("--rpc-server-port={}", ctx.rpc_server_port),
+        format!("--selected-planet-id={}", ctx.planet_id),
+        format!("--genesis-block-path={}", ctx.genesis_block_path),
+        format!("--language={}", ctx.language),
+        format!("--app-protocol-version={}", ctx.app_protocol_version),
+        format!("--planet-registry-url={}", ctx.planet_registry_url),
+    ]
+}
+
+/// Host de uma URL gql ("https://odin-rpc-1.nine-chronicles.com/graphql" → host).
+pub fn url_host(url: &str) -> Result<String> {
+    let after_scheme = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or_else(|| anyhow!("URL sem esquema: {url}"))?;
+    let host = after_scheme.split('/').next().unwrap_or("");
+    if host.is_empty() {
+        bail!("URL sem host: {url}");
+    }
+    Ok(host.to_string())
+}
+
+/// Porta de um endpoint grpc ("http://host:31238" → 31238).
+pub fn grpc_port(grpc_url: &str) -> Result<u16> {
+    let after_scheme = grpc_url
+        .strip_prefix("https://")
+        .or_else(|| grpc_url.strip_prefix("http://"))
+        .unwrap_or(grpc_url);
+    let host_port = after_scheme.split('/').next().unwrap_or("");
+    let (_host, port) = host_port
+        .rsplit_once(':')
+        .ok_or_else(|| anyhow!("grpc sem porta: {grpc_url}"))?;
+    port.parse().context("porta grpc inválida")
 }
 
 /// Spawna o jogo. `args` é o pass-through da UI/CLI (IGameStartOptions do TS
@@ -333,6 +440,60 @@ pub fn launch(channel: Channel, args: &[String]) -> Result<std::process::Child> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vetor congelado: APV completo do nó do usuário (v200510) reconstruído
+    /// a partir dos campos do GraphQL — deve bater byte-a-byte com o APV que
+    /// o launcher oficial exibe/usa.
+    #[test]
+    fn full_apv_matches_frozen_vector() {
+        // reconstrução com os campos reais (mesmos valores do nó local)
+        let version = 200510i64;
+        let signer = "AB2da648b9154F2cCcAFBD85e0Bc3d51f97330Fc";
+        let sig_hex = "3044022003697f86010eeaf9ec706b36c852f232e04752fbe8451be4d40253d9ac559b0e02202c752162c590b27db615a568bec696c50657b60192b64619afb44ae990bfc0a8";
+        let extra_hex = "6475393a74696d657374616d707531303a323032362d31312d323365";
+
+        let sig_b64 = base64_std(&hex::decode(sig_hex).unwrap()).replace('/', ".");
+        let extra_b64 = base64_std(&hex::decode(extra_hex).unwrap()).replace('/', ".");
+        let apv = format!("{version}/{signer}/{sig_b64}/{extra_b64}");
+        assert_eq!(
+            apv,
+            "200510/AB2da648b9154F2cCcAFBD85e0Bc3d51f97330Fc/\
+             MEQCIANpf4YBDur57HBrNshS8jLgR1L76EUb5NQCU9msVZsOAiAsdSFixZCyfbYVpWi+xpbFBle2AZK2RhmvtErpkL.AqA==/\
+             ZHU5OnRpbWVzdGFtcHUxMDoyMDI2LTExLTIzZQ=="
+        );
+    }
+
+    #[test]
+    fn launch_args_match_game_ts() {
+        let ctx = GameLaunchContext {
+            private_key_hex: "aa".repeat(32),
+            planet_id: "0x000000000000".into(),
+            rpc_server_host: "odin-rpc-1.nine-chronicles.com".into(),
+            rpc_server_port: 31238,
+            genesis_block_path: "https://release.nine-chronicles.com/genesis-block-9c-main".into(),
+            app_protocol_version: "200510/AB2da…/MEQ…/ZHU5…".into(),
+            planet_registry_url: "https://planets.nine-chronicles.com/planets/".into(),
+            language: "en".into(),
+        };
+        let args = build_launch_args(&ctx);
+        assert_eq!(args[0], format!("--private-key={}", "aa".repeat(32)));
+        assert_eq!(args[1], "--rpc-client");
+        assert_eq!(args[2], "--rpc-server-host=odin-rpc-1.nine-chronicles.com");
+        assert_eq!(args[3], "--rpc-server-port=31238");
+        assert_eq!(args[4], "--selected-planet-id=0x000000000000");
+        assert_eq!(args[5], "--genesis-block-path=https://release.nine-chronicles.com/genesis-block-9c-main");
+        assert_eq!(args[6], "--language=en");
+        assert!(args[7].starts_with("--app-protocol-version=200510/"));
+        assert_eq!(args[8], "--planet-registry-url=https://planets.nine-chronicles.com/planets/");
+    }
+
+    #[test]
+    fn url_helpers() {
+        assert_eq!(url_host("https://odin-rpc-1.nine-chronicles.com/graphql").unwrap(),
+            "odin-rpc-1.nine-chronicles.com");
+        assert_eq!(grpc_port("http://odin-rpc-1.nine-chronicles.com:31238").unwrap(), 31238);
+        assert!(grpc_port("http://host-sem-porta").is_err());
+    }
 
     #[test]
     fn channels_parse() {

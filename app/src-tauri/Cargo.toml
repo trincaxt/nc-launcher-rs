@@ -16,8 +16,6 @@ anyhow.workspace = true
 hex.workspace = true
 k256.workspace = true
 tokio.workspace = true
-tokio-util = "0.7"
-chrono = "0.4"
 nc-core = { path = "../../crates/nc-core" }
 nc-wallet = { path = "../../crates/nc-wallet" }
 nc-game = { path = "../../crates/nc-game" }

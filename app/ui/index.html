@@ -5,89 +5,168 @@
   <title>Nine Chronicles — nc-launcher-rs</title>
   <style>
     :root {
-      --bg: #0d1117; --panel: #161b22; --border: #30363d;
-      --fg: #e6edf3; --muted: #8b949e; --accent: #3fb950; --accent2: #58a6ff;
-      --error: #f85149; --warn: #d29922;
+      --bg: #0b0d17; --panel: #151824; --panel2: #1c2030;
+      --border: #2c3145; --fg: #e8eaf2; --muted: #8a90a5;
+      --accent: #2ee6a8; --purple: #5b3fd4; --purple2: #6c4fe0;
+      --error: #ff5c7a; --warn: #e8b34c;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; padding: 24px; }
-    h1 { font-size: 20px; margin-bottom: 4px; }
-    .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
-    .card h2 { font-size: 14px; color: var(--accent2); margin-bottom: 10px; }
-    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
-    select, input { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 13px; }
-    button { background: var(--accent); color: #04140a; border: none; border-radius: 6px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer; margin-top: 10px; }
-    button:disabled { opacity: .4; cursor: default; }
-    button.secondary { background: var(--panel); color: var(--fg); border: 1px solid var(--border); }
-    .status { margin-top: 12px; font-size: 12px; color: var(--muted); }
-    .status b { color: var(--fg); }
-    .ok { color: var(--accent); } .err { color: var(--error); } .warn { color: var(--warn); }
-    .progress { height: 8px; background: var(--bg); border-radius: 4px; margin-top: 10px; overflow: hidden; display: none; }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body { height: 100vh; display: flex; overflow: hidden; background: var(--bg); color: var(--fg);
+           font: 14px/1.5 system-ui, sans-serif; }
+    /* painel esquerdo (form) + painel direito (arte própria: gradiente estrelado) */
+    .left { width: 480px; min-width: 480px; background: var(--panel); padding: 40px 44px;
+            display: flex; flex-direction: column; position: relative; }
+    .right { flex: 1; position: relative; overflow: hidden;
+             background: radial-gradient(ellipse at 70% 20%, #2b2560 0%, #14122b 45%, #0b0d17 100%); }
+    .right::before { content: ""; position: absolute; inset: 0;
+      background-image:
+        radial-gradient(1px 1px at 20% 30%, #fff8 0, transparent 100%),
+        radial-gradient(1px 1px at 40% 70%, #fff6 0, transparent 100%),
+        radial-gradient(2px 2px at 60% 20%, #fff9 0, transparent 100%),
+        radial-gradient(1px 1px at 80% 50%, #fff7 0, transparent 100%),
+        radial-gradient(1.5px 1.5px at 30% 85%, #fff8 0, transparent 100%),
+        radial-gradient(1px 1px at 70% 80%, #fff5 0, transparent 100%),
+        radial-gradient(2px 2px at 90% 25%, #fff8 0, transparent 100%),
+        radial-gradient(1px 1px at 10% 60%, #fff6 0, transparent 100%);
+      background-size: 900px 700px; }
+    .right::after { content: "NC"; position: absolute; right: 48px; bottom: 28px;
+      font-size: 140px; font-weight: 800; color: #ffffff10; letter-spacing: -6px; }
+    .planet-badge { position: absolute; top: 24px; right: 32px; background: #0b0d17cc;
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px;
+      font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
+    .planet-badge b { color: var(--fg); }
+    h1 { color: var(--accent); font-size: 34px; margin-bottom: 26px; font-weight: 800; }
+    label { display: block; font-size: 11px; color: var(--muted); margin: 16px 0 6px; }
+    .field { position: relative; }
+    select, input { width: 100%; background: var(--bg); color: var(--fg);
+      border: 1px solid var(--border); border-radius: 6px; padding: 11px 12px;
+      font-size: 14px; outline: none; }
+    select:focus, input:focus { border-color: var(--accent2); }
+    .btn-login { width: 100%; background: var(--purple); color: #fff; border: none;
+      border-radius: 6px; padding: 14px; font-size: 16px; font-weight: 800;
+      letter-spacing: 2px; cursor: pointer; margin-top: 22px; }
+    .btn-login:hover { background: var(--purple2); }
+    .btn-login:disabled { opacity: .5; cursor: default; }
+    .forgot { text-align: center; color: var(--muted); font-size: 12px; margin-top: 12px;
+      text-decoration: underline; cursor: pointer; }
+    .statusline { margin-top: auto; font-family: ui-monospace, monospace;
+      font-size: 12px; color: var(--muted); line-height: 1.7; }
+    .statusline b { color: var(--fg); }
+    .error { color: var(--error); font-size: 12px; margin-top: 10px; min-height: 16px; }
+
+    /* menu lateral direito (estilo do oficial) */
+    .menu { position: absolute; right: 0; top: 50%; transform: translateY(-50%);
+      background: var(--panel); border: 1px solid var(--border); border-radius: 6px 0 0 6px;
+      display: none; flex-direction: column; min-width: 220px; }
+    .menu.show { display: flex; }
+    .menu button { background: none; border: none; color: var(--fg); text-align: left;
+      padding: 14px 20px; font-size: 14px; cursor: pointer; border-bottom: 1px solid var(--border); }
+    .menu button:last-child { border-bottom: none; }
+    .menu button:hover { background: var(--panel2); }
+    .gear { position: absolute; right: 20px; bottom: 20px; width: 44px; height: 44px;
+      border-radius: 8px; background: var(--panel); border: 1px solid var(--border);
+      color: var(--fg); font-size: 20px; cursor: pointer; }
+    .gear:hover { border-color: var(--accent2); }
+
+    /* overlays */
+    .overlay { position: fixed; inset: 0; background: #000000b0; display: none;
+      align-items: center; justify-content: center; }
+    .overlay.show { display: flex; }
+    .ov-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 28px; width: 460px; max-height: 82vh; overflow-y: auto; }
+    .ov-panel h2 { color: var(--accent2); font-size: 16px; margin-bottom: 14px; }
+    .ov-close { float: right; background: none; border: none; color: var(--muted);
+      font-size: 18px; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    td, th { padding: 6px 4px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+    .ok { color: var(--accent); } .err { color: var(--error); } .stale { color: var(--warn); }
+    .mono { font-family: ui-monospace, monospace; }
+    .btn-purple { background: var(--purple); color: #fff; border: none; border-radius: 6px;
+      padding: 10px 16px; font-weight: 700; cursor: pointer; margin-top: 14px; width: 100%; }
+    .progress { height: 10px; background: var(--bg); border-radius: 5px; margin-top: 12px;
+      overflow: hidden; display: none; }
     .progress > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
-    .row { display: flex; gap: 8px; }
-    .mono { font-family: ui-monospace, monospace; font-size: 12px; }
-    .big { font-size: 22px; font-weight: 700; }
-    .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; border: 1px solid var(--border); color: var(--muted); }
-    .badge.sel { border-color: var(--accent); color: var(--accent); }
-    .badge.stale { border-color: var(--warn); color: var(--warn); }
-    .badge.off { border-color: var(--error); color: var(--error); }
+    input, select { user-select: text; }
   </style>
 </head>
 <body>
-  <h1>Nine Chronicles <span style="color:var(--accent2)">nc-launcher-rs</span></h1>
-  <div class="sub">launcher em Rust — port GPL-3.0 de planetarium/9c-launcher · sem Chromium</div>
+  <div class="left">
+    <h1>Login</h1>
 
-  <div class="grid">
-    <!-- NÓ -->
-    <div class="card">
-      <h2>Conexão</h2>
-      <label>Nó GraphQL</label>
-      <select id="node-select"></select>
-      <div class="status">tip: <b id="tip">-</b> · <span id="node-detail"></span></div>
+    <div id="login-view">
+      <label>Planet</label>
+      <div class="field"><select id="planet-select"></select></div>
+      <label>Address</label>
+      <div class="field"><select id="key-select"></select></div>
+      <label>Password</label>
+      <div class="field"><input type="password" id="password" placeholder="Password" /></div>
+      <button class="btn-login" id="btn-login">LOGIN</button>
+      <div class="forgot">Forgot password?</div>
+      <div class="error" id="login-error"></div>
     </div>
 
-    <!-- KEYS -->
-    <div class="card">
-      <h2>Chave</h2>
-      <label>Keystore (~/.config/planetarium/keystore)</label>
-      <select id="key-select"></select>
-      <label>Senha</label>
-      <input type="password" id="password" placeholder="senha do keystore" />
-      <div class="row">
-        <button id="btn-login">Desbloquear</button>
-        <button id="btn-logout" class="secondary">Sair</button>
-      </div>
-      <div class="status mono" id="session-info"></div>
-    </div>
-
-    <!-- WALLET -->
-    <div class="card">
-      <h2>Carteira NCG</h2>
-      <div class="big"><span id="balance">—</span> <span style="font-size:12px;color:var(--muted)">NCG</span></div>
-      <label>Destinatário</label>
-      <input id="recipient" placeholder="0x…" />
-      <label>Quantidade (máx. 2 casas)</label>
-      <input id="amount" placeholder="0.00" />
-      <label>Memo (opcional)</label>
-      <input id="memo" />
-      <div class="row">
-        <button id="btn-send">Enviar</button>
-      </div>
-      <div class="status" id="tx-status"></div>
-    </div>
-
-    <!-- GAME -->
-    <div class="card">
-      <h2>Jogo</h2>
-      <div class="status" id="game-status">verificando…</div>
-      <div class="row">
-        <button id="btn-update" class="secondary">Atualizar</button>
-        <button id="btn-launch">▶ Jogar</button>
-      </div>
+    <div id="lobby-view" style="display:none">
+      <h1 style="font-size:26px">Lobby</h1>
+      <div style="font-size:13px;color:var(--muted)">Conectado como</div>
+      <div class="mono" id="lobby-address" style="margin-bottom:6px"></div>
+      <div style="font-size:22px;font-weight:800"><span id="balance">—</span>
+        <span style="font-size:12px;color:var(--muted)">NCG</span></div>
+      <button class="btn-login" id="btn-launch" style="letter-spacing:0">▶ JOGAR</button>
       <div class="progress" id="dl-progress"><div id="dl-bar"></div></div>
-      <div class="status" id="game-progress-text"></div>
+      <div class="error" id="game-msg" style="min-height:18px"></div>
+      <button class="btn-login" id="btn-logout" style="background:var(--panel2);color:var(--fg);border:1px solid var(--border);font-size:13px;letter-spacing:0">Sair da conta</button>
+    </div>
+
+    <div class="statusline">
+      node: <b id="st-node">…</b><br/>
+      tip: <b id="st-tip">…</b><br/>
+      version: <b id="st-version">…</b>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="planet-badge">
+      planet: <b id="badge-planet">-</b><br/>
+      grpc: <b id="badge-grpc">-</b>
+    </div>
+    <button class="gear" id="btn-gear" title="Settings">⚙</button>
+    <div class="menu" id="side-menu">
+      <button id="menu-send">✦ Send NCG</button>
+      <button id="menu-explorer">⧉ Explorer</button>
+      <button id="menu-discord">◉ Discord</button>
+      <button id="menu-settings">⚙ Settings</button>
+    </div>
+
+    <!-- overlay: send NCG -->
+    <div class="overlay" id="ov-send">
+      <div class="ov-panel">
+        <button class="ov-close" data-close="ov-send">✕</button>
+        <h2>Send NCG</h2>
+        <label>Recipient</label>
+        <input id="recipient" placeholder="0x…" />
+        <label>Amount (máx. 2 casas)</label>
+        <input id="amount" placeholder="0.00" />
+        <label>Memo (opcional)</label>
+        <input id="memo" />
+        <button class="btn-purple" id="btn-send">Enviar</button>
+        <div class="error mono" id="tx-status"></div>
+      </div>
+    </div>
+
+    <!-- overlay: settings -->
+    <div class="overlay" id="ov-settings">
+      <div class="ov-panel">
+        <button class="ov-close" data-close="ov-settings">✕</button>
+        <h2>Settings — nós</h2>
+        <table id="node-table">
+          <thead><tr><th>nó</th><th>ms</th><th>tip</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div style="margin-top:12px;font-size:11px;color:var(--muted)">
+          clique numa linha para usar aquele nó (failover: selecionado → mesmo planeta → resto)
+        </div>
+      </div>
     </div>
   </div>
 
