@@ -90,6 +90,8 @@ async function loadStatus() {
       $("lobby-view").style.display = "block";
       set("lobby-address", s.address);
       set("balance", Number(s.balance).toLocaleString("pt-BR", { maximumFractionDigits: 2 }));
+      window.__currentPlanetId = s.planetId;
+      window.__bridges = s.bridges ?? [];
     }
   } catch (e) {
     set("st-node", String(e), "err");
@@ -143,16 +145,103 @@ $("btn-logout").onclick = async () => {
 };
 
 // ---------------------------------------------------------------- wallet
+let currentPlanetId = null;
+let planetBridges = {};   // targetPlanetId → bridge agent (do planeta atual)
+let currentTab = "user";
+
+function loadPlanetsForSend() {
+  // paridade do TransferAssetOverlay: opção do planeta ATUAL + destinos de bridge
+  const select = $("target-planet");
+  select.innerHTML = "";
+  const currentId = window.__currentPlanetId;
+  const currentName = window.__bridges && window.__bridges.length
+    ? null : null;
+  const opt = document.createElement("option");
+  opt.value = currentId ?? "";
+  opt.textContent = currentPlanetDisplayName(currentId);
+  select.appendChild(opt);
+  for (const b of window.__bridges ?? []) {
+    const bopt = document.createElement("option");
+    bopt.value = b.targetPlanetId;
+    bopt.textContent = b.targetName;
+    select.appendChild(bopt);
+  }
+  updateInterplanetaryWarning();
+  select.onchange = updateInterplanetaryWarning;
+}
+
+function currentPlanetDisplayName(planetId) {
+  const names = {
+    "0x000000000000": "Odin",
+    "0x000000000001": "Heimdall",
+    "0x000000000002": "Idun",
+    "0x000000000003": "Thor",
+  };
+  return names[planetId] ?? planetId ?? "-";
+}
+
+function updateInterplanetaryWarning() {
+  const target = $("target-planet").value;
+  const inter = target !== window.__currentPlanetId;
+  $("interplanetary-warn").style.display = inter ? "block" : "none";
+}
+
+// abas
+$("tab-user").onclick = () => setTab("user");
+$("tab-swap").onclick = () => setTab("swap");
+function setTab(tab) {
+  currentTab = tab;
+  $("tab-user").classList.toggle("active", tab === "user");
+  $("tab-swap").classList.toggle("active", tab === "swap");
+  $("pane-user").style.display = tab === "user" ? "block" : "none";
+  $("pane-swap").style.display = tab === "swap" ? "block" : "none";
+}
+
+// contador de memo 0/80
+$("memo").addEventListener("input", () => {
+  set("memo-count", `${$("memo").value.length}/80`);
+});
+
+// estimativa de WNCG ao digitar
+$("swap-amount").addEventListener("input", async () => {
+  const amt = parseFloat($("swap-amount").value);
+  if (isNaN(amt) || amt < 100 || amt > 100000) {
+    set("swap-estimate", amt > 0 ? "fora da faixa (100–100.000 NCG)" : "—");
+    return;
+  }
+  try {
+    const r = await invoke("swap_estimate", { amount: amt });
+    set("swap-estimate", `≈ ${r.wncgEstimate.toFixed(2)} WNCG (taxa ${r.fee.toFixed(2)} NCG)`);
+  } catch (e) {
+    set("swap-estimate", String(e), "err");
+  }
+});
+
 $("btn-send").onclick = async () => {
   set("tx-status", "");
   $("btn-send").disabled = true;
   try {
-    const r = await invoke("send_ncg", {
-      recipient: $("recipient").value.trim(),
-      amount: $("amount").value.trim(),
-      memo: $("memo").value.trim() || null,
-    });
-    set("tx-status", `TX ${r.txId.slice(0, 18)}… transmitida — aguardando…`, "warn");
+    if (currentTab === "user") {
+      const r = await invoke("send_ncg", {
+        targetPlanetId: window.__targetPlanetId ?? "0x000000000000",
+        recipient: $("recipient").value.trim(),
+        amount: $("amount").value.trim(),
+        memo: $("memo").value.trim() || null,
+      });
+      set("tx-status", `TX ${r.txId.slice(0, 18)}… transmitida — aguardando confirmação…`, "warn");
+    } else {
+      const r = await invoke("swap_to_wncg", {
+        ethAddress: $("eth-address").value.trim(),
+        amount: $("swap-amount").value.trim(),
+      });
+      if (r.ok === false) {
+        set("tx-status", r.error, "err");
+        return;
+      }
+      set("tx-status",
+        `TX ${r.txId.slice(0, 18)}… — estimativa ${r.wncgEstimate} WNCG (taxa ${r.fee})`, "warn");
+    }
+    $("ov-send").classList.remove("show");
   } catch (e) {
     set("tx-status", String(e), "err");
   } finally {
@@ -174,7 +263,7 @@ listen("tx://progress", (event) => {
   }
 });
 
-// ---------------------------------------------------------------- game
+// ---------------------------------------------------------------- game// ---------------------------------------------------------------- game
 async function loadGame() {
   try {
     const g = await invoke("game_check");
@@ -217,8 +306,10 @@ listen("game://progress", (event) => {
 
 // ---------------------------------------------------------------- menu
 $("btn-gear").onclick = () => $("side-menu").classList.toggle("show");
-$("menu-send").onclick = () => {
+$("menu-send").onclick = async () => {
   if (!loggedIn) { $("btn-gear").click(); return; }
+  await loadPlanetsForSend();
+  $("balance-hint").textContent = `(seu balance: ${$("balance").textContent} NCG)`;
   $("ov-send").classList.add("show");
 };
 $("menu-explorer").onclick = () => {

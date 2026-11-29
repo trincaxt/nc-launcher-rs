@@ -145,3 +145,205 @@ mod tests {
         });
     }
 }
+
+// ---------------------------------------------------------------------
+// transferência interplanetária + swap WNCG (port de transfer.tsx/swap.tsx)
+// ---------------------------------------------------------------------
+
+pub const BRIDGE_MIN: f64 = 100.0;
+pub const BRIDGE_MAX: f64 = 100_000.0;
+const BASE_RATE: f64 = 0.01;
+const SURCHARGE_RATE: f64 = 0.02;
+const FIXED_THRESHOLD: f64 = 1_000.0;
+const SURCHARGE_THRESHOLD: f64 = 10_000.0;
+/// `SwapAddress` default de transfer.ts.
+pub const WNCG_BRIDGE_ADDRESS: &str = "0x9093dd96c4bb6b44A9E0A522e2DE49641F146223";
+/// Limite de memo do overlay oficial (0/80).
+pub const MEMO_MAX: usize = 80;
+
+/// Taxa da bridge: base 10 NCG (< 1000), 1% acima; surcharge 2% do que
+/// exceder 10000. Port de bridgeFee.ts.
+pub fn swap_fee(amount: f64) -> f64 {
+    let base = if amount < FIXED_THRESHOLD { 10.0 } else { amount * BASE_RATE };
+    let surcharge = if amount <= SURCHARGE_THRESHOLD {
+        0.0
+    } else {
+        (amount - SURCHARGE_THRESHOLD) * SURCHARGE_RATE
+    };
+    base + surcharge
+}
+
+/// Estimativa NCG → WNCG (2 casas), como o campo do overlay de swap mostra.
+pub fn ncg_to_wncg(amount: f64) -> f64 {
+    ((amount - swap_fee(amount)) * 100.0).round() / 100.0
+}
+
+/// Erros de validação — cada um vira mensagem na UI.
+#[derive(Debug, Clone)]
+pub enum TransferError {
+    BadAddress,
+    SelfTransfer,
+    MemoTooLong,
+    AmountNotPositive,
+    OutOfSwapRange { min: f64, max: f64 },
+    NoBridge { target_planet_id: String },
+}
+
+impl std::error::Error for TransferError {}
+
+impl std::fmt::Display for TransferError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TransferError::BadAddress => write!(f, "endereço inválido (verifique o checksum 0x… ou use todo minúsculo)"),
+            TransferError::SelfTransfer => write!(f, "You can't transfer NCG to yourself."),
+            TransferError::MemoTooLong => write!(f, "memo acima de {MEMO_MAX} caracteres"),
+            TransferError::AmountNotPositive => write!(f, "valor deve ser maior que zero"),
+            TransferError::OutOfSwapRange { min, max } => {
+                write!(f, "swap fora da faixa: mínimo {min} NCG, máximo {max} NCG")
+            }
+            TransferError::NoBridge { target_planet_id } => write!(
+                f,
+                "o planeta atual não tem bridge para {target_planet_id}"
+            ),
+        }
+    }
+}
+
+/// `addressVerify(recipient, true)` — EIP-55 com allowOneCase (endereços 9C).
+pub fn verify_9c_address(address: &str) -> bool {
+    nc_core::address::verify(address, true, None)
+}
+
+/// `addressVerify` para o swap: endereço ETHEREUM (mesmo checksum EIP-55).
+pub fn verify_eth_address(address: &str) -> bool {
+    nc_core::address::verify(address, true, None)
+}
+
+/// Resolve o endereço do bridge do planeta ATUAL para o planeta de destino
+/// (o mapa `bridges` do manifest do planeta atual). O `current_planet_id`
+/// documenta a direção; o mapa já é do planeta atual.
+pub fn resolve_bridge(
+    _current_planet_id: &str,
+    target_planet_id: &str,
+    current_planet_bridges: &std::collections::HashMap<String, nc_core::manifest::BridgePair>,
+) -> Result<String> {
+    let pair = current_planet_bridges
+        .get(target_planet_id)
+        .ok_or_else(|| TransferError::NoBridge { target_planet_id: target_planet_id.to_string() })?;
+    Ok(pair.agent.clone())
+}
+
+/// Transferência COMPLETA validada (Send other user), incluindo o roteamento
+/// interplanetário do transfer.tsx: se destino ≠ planeta atual, o recipient
+/// vira o bridge agent e o memo vira o destinatário final.
+///
+/// Devolve (recipient_final, memo_final, tx_id) para a UI mostrar o que saiu.
+#[allow(clippy::too_many_arguments)]
+pub async fn transfer_validated(
+    gql: &GraphQLClient,
+    private_key: &SigningKey,
+    current_planet_id: &str,
+    current_planet_bridges: &std::collections::HashMap<String, nc_core::manifest::BridgePair>,
+    target_planet_id: &str,
+    recipient: &str,
+    amount: &str,
+    memo: Option<&str>,
+) -> Result<(String, String, String)> {
+    let sender = format!("0x{}", hex::encode(nc_core::address::derive_address(private_key)));
+
+    // validações na ordem do transfer.tsx
+    if !verify_9c_address(recipient) {
+        return Err(anyhow::Error::new(TransferError::BadAddress));
+    }
+    let amount_f: f64 = amount
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::Error::new(TransferError::AmountNotPositive))?;
+    if amount_f <= 0.0 {
+        return Err(anyhow::Error::new(TransferError::AmountNotPositive));
+    }
+    if let Some(m) = memo {
+        if m.chars().count() > MEMO_MAX {
+            return Err(anyhow::Error::new(TransferError::MemoTooLong));
+        }
+    }
+    if nc_core::address::without_prefix(recipient)
+        .eq_ignore_ascii_case(&nc_core::address::without_prefix(&sender))
+    {
+        return Err(anyhow::Error::new(TransferError::SelfTransfer));
+    }
+
+    // roteamento interplanetário
+    let is_interplanetary = target_planet_id != current_planet_id;
+    let (final_recipient, final_memo) = if is_interplanetary {
+        let bridge = resolve_bridge(current_planet_id, target_planet_id, current_planet_bridges)?;
+        // memo = destinatário FINAL (o bridge repassa); memo original é descartado
+        // (paridade: finalMemo = recipient no TS)
+        (bridge, recipient.to_string())
+    } else {
+        (recipient.to_string(), memo.unwrap_or("").to_string())
+    };
+
+    let tx_id = transfer_asset(
+        gql,
+        private_key,
+        &final_recipient,
+        amount,
+        if final_memo.is_empty() { None } else { Some(&final_memo) },
+    )
+    .await?;
+    Ok((final_recipient, final_memo, tx_id))
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn bridges() -> HashMap<String, nc_core::manifest::BridgePair> {
+        let mut m = HashMap::new();
+        m.insert(
+            "0x000000000001".to_string(),
+            nc_core::manifest::BridgePair {
+                agent: "0x1c2ae97380CFB4F732049e454F6D9A25D4967c6f".into(),
+                avatar: None,
+            },
+        );
+        m
+    }
+
+    #[test]
+    fn swap_fee_matches_bridgefee_ts() {
+        // base 10 se < 1000; 1% acima; surcharge 2% do excedente > 10000
+        assert_eq!(swap_fee(100.0), 10.0);
+        assert_eq!(swap_fee(999.99), 10.0);
+        assert!((swap_fee(1000.0) - 10.0).abs() < 1e-9);
+        assert!((swap_fee(20000.0) - (200.0 + 200.0)).abs() < 1e-9); // 1% + 2%×10000
+        // NCG→WNCG desconta a taxa com 2 casas
+        assert!((ncg_to_wncg(100.0) - 90.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bridge_resolution_odin_to_heimdall() {
+        let agent = resolve_bridge(
+            "0x000000000000",
+            "0x000000000001",
+            &bridges(),
+        )
+        .unwrap();
+        assert_eq!(agent, "0x1c2ae97380CFB4F732049e454F6D9A25D4967c6f");
+        assert!(resolve_bridge("0x000000000000", "0x000000000002", &bridges()).is_err());
+    }
+
+    #[test]
+    fn address_verification_9c_and_eth() {
+        // 9C address checksummed
+        assert!(verify_9c_address("0xF063d4E268b3Db820f8A7e60C35Ce8208816e285"));
+        // all-lower com allowOneCase
+        assert!(verify_9c_address("0xf063d4e268b3db820f8a7e60c35ce8208816e285"));
+        // checksum errado → falha
+        assert!(!verify_9c_address("0xF063d4E268b3Db820f8A7e60C35Ce8208816e286"));
+        // ETH address do swap (mesmo algoritmo EIP-55)
+        assert!(verify_eth_address("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"));
+    }
+}

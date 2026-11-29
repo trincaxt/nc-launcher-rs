@@ -88,6 +88,15 @@
       overflow: hidden; display: none; }
     .progress > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
     input, select { user-select: text; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tab { flex: 1; background: var(--panel2); color: var(--muted); border: 1px solid var(--border);
+           border-radius: 6px; padding: 10px; font-weight: 700; cursor: pointer; margin: 0; }
+    .tab.active { background: var(--panel2); color: var(--fg); border-color: var(--accent2); }
+    .lbl { font-weight: 700; margin: 12px 0 4px; }
+    .hint { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .hint-inline { font-weight: 400; font-size: 12px; color: var(--muted); }
+    .warn2 { font-size: 12px; color: var(--warn); margin-top: 6px; }
+    .swap-est { font-size: 13px; color: var(--accent); margin-top: 8px; min-height: 18px; }
   </style>
 </head>
 <body>
@@ -138,18 +147,45 @@
       <button id="menu-settings">⚙ Settings</button>
     </div>
 
-    <!-- overlay: send NCG -->
+    <!-- overlay: send NCG (abas user/swap — paridade do TransferAssetOverlay) -->
     <div class="overlay" id="ov-send">
-      <div class="ov-panel">
+      <div class="ov-panel" style="width:520px">
         <button class="ov-close" data-close="ov-send">✕</button>
-        <h2>Send NCG</h2>
-        <label>Recipient</label>
-        <input id="recipient" placeholder="0x…" />
-        <label>Amount (máx. 2 casas)</label>
-        <input id="amount" placeholder="0.00" />
-        <label>Memo (opcional)</label>
-        <input id="memo" />
-        <button class="btn-purple" id="btn-send">Enviar</button>
+        <h2 style="color:var(--accent);font-size:22px">Send NCG</h2>
+        <div class="tabs">
+          <button class="tab active" id="tab-user">Send other user</button>
+          <button class="tab" id="tab-swap">Swap to WNCG</button>
+        </div>
+
+        <!-- aba: enviar para usuário (mesmo ou outro planeta) -->
+        <div id="pane-user">
+          <div class="lbl">Target Planet</div>
+          <div class="hint">Select target planet to transfer.</div>
+          <select id="target-planet"></select>
+          <div id="interplanetary-warn" class="warn2" style="display:none">
+            ⚠ Interplanetary transfer — o NCG vai para o bridge agent e é
+            repassado ao destinatário final no planeta de destino.
+          </div>
+          <div class="lbl">User Address</div>
+          <div class="hint">Enter the Nine Chronicle user address. <span class="err">Not the ETH address.</span></div>
+          <input id="recipient" placeholder="0x…" />
+          <div class="lbl">NCG Amount <span class="hint-inline" id="balance-hint"></span></div>
+          <input id="amount" placeholder="0.00" />
+          <div class="lbl">Memo <span class="hint-inline"><span id="memo-count">0/80</span></span></div>
+          <input id="memo" maxlength="80" />
+        </div>
+
+        <!-- aba: swap para WNCG (fora do jogo) -->
+        <div id="pane-swap" style="display:none">
+          <div class="lbl">ETH Address</div>
+          <div class="hint">Enter the ETH Address to receive WNCG.</div>
+          <input id="eth-address" placeholder="0x…" />
+          <div class="lbl">NCG Amount <span class="hint-inline">(100 – 100.000 NCG)</span></div>
+          <input id="swap-amount" placeholder="0.00" />
+          <div class="swap-est" id="swap-estimate">—</div>
+        </div>
+
+        <button class="btn-purple" id="btn-send">Send</button>
         <div class="error mono" id="tx-status"></div>
       </div>
     </div>

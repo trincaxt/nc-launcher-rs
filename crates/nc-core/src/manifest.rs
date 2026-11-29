@@ -25,8 +25,19 @@ pub struct RpcNode {
     pub grpc_endpoint: String,
     /// `genesisUri` do planeta (vai em `--genesis-block-path`).
     pub genesis_uri: Option<String>,
+    /// Pares de bridge do planeta (transferência interplanetária).
+    pub bridges: std::collections::HashMap<String, BridgePair>,
     /// 0 = odin, 1 = heimdall, 2 = thor, -1 = desconhecido.
     pub chain_id: i32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BridgePair {
+    /// Endereço do agente bridge no planeta ATUAL — transferAsset para cá com
+    /// memo = destinatário final é a transferência interplanetária.
+    pub agent: String,
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,6 +50,9 @@ struct PlanetDto {
     genesis_uri: Option<String>,
     #[serde(rename = "rpcEndpoints", default)]
     rpc_endpoints: Option<std::collections::HashMap<String, Vec<String>>>,
+    /// Pares de bridge: `<planetId de destino>` → {agent, avatar}.
+    #[serde(default)]
+    bridges: Option<std::collections::HashMap<String, BridgePair>>,
 }
 
 fn chain_id_of(planet_name: &str) -> i32 {
@@ -70,7 +84,7 @@ pub async fn get_nodes() -> Result<Vec<RpcNode>> {
         serde_json::from_str(&json).context("manifest vazio/inválido")?;
 
     let mut nodes = Vec::new();
-    for planet in planets {
+    for mut planet in planets {
         let Some(rpc) = planet.rpc_endpoints.as_ref() else {
             continue;
         };
@@ -83,6 +97,8 @@ pub async fn get_nodes() -> Result<Vec<RpcNode>> {
             .get(HEADLESS_GRPC_KEY)
             .cloned()
             .unwrap_or_default();
+        // bridges do planeta (movido uma vez; os nós do MESMO planeta os compartilham)
+        let bridges = planet.bridges.take().unwrap_or_default();
         for (i, gql) in gql_list.iter().enumerate() {
             nodes.push(RpcNode {
                 name: planet.name.clone(),
@@ -90,6 +106,7 @@ pub async fn get_nodes() -> Result<Vec<RpcNode>> {
                 gql_endpoint: gql.clone(),
                 grpc_endpoint: grpc_list.get(i).cloned().unwrap_or_default(),
                 genesis_uri: planet.genesis_uri.clone(),
+                bridges: bridges.clone(),
                 chain_id: chain_id_of(&planet.name),
             });
         }

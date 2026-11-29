@@ -163,6 +163,24 @@ async fn get_status(state: State<'_, AppState>) -> Result<serde_json::Value, Str
         },
         None => json!(null),
     };
+    // planeta atual + bridges (para o Send NCG rotear interplanetário)
+    let (planet_id, bridges) = match nodes::find_selected_node().await.ok().flatten() {
+        Some(node) => {
+            let bridges: Vec<serde_json::Value> = node
+                .bridges
+                .iter()
+                .map(|(target, pair)| {
+                    json!({
+                        "targetPlanetId": target,
+                        "targetName": planet_name(target),
+                        "agent": pair.agent,
+                    })
+                })
+                .collect();
+            (json!(node.planet_id), json!(bridges))
+        }
+        _ => (json!(null), json!([])),
+    };
     Ok(json!({
         "tip": tip,
         "endpoint": endpoint,
@@ -170,6 +188,8 @@ async fn get_status(state: State<'_, AppState>) -> Result<serde_json::Value, Str
         "nonce": nonce,
         "balance": balance,
         "apvVersion": apv_version,
+        "planetId": planet_id,
+        "bridges": bridges,
     }))
 }
 
@@ -177,21 +197,39 @@ async fn get_status(state: State<'_, AppState>) -> Result<serde_json::Value, Str
 async fn send_ncg(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
+    target_planet_id: String,
     recipient: String,
     amount: String,
     memo: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let session = session_of(&state)?;
-    let client = graphql::GraphQLClient::new(&session.endpoint).map_err(|e| e.to_string())?;
-    let tx_id = nc_wallet::transfer_asset(&client, &session.key, &recipient, &amount, memo.as_deref())
+    let node = nodes::find_selected_node()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "nenhum nó selecionado".to_string())?;
+    let client = graphql::GraphQLClient::new(&session.endpoint).map_err(|e| e.to_string())?;
+
+    // roteamento do transfer.tsx: mesmo planeta = direto; outro planeta =
+    // transferAsset para o bridge agent com memo = destinatário final
+    let (final_recipient, final_memo, tx_id) = nc_wallet::transfer_validated(
+        &client,
+        &session.key,
+        &node.planet_id,
+        &node.bridges,
+        &target_planet_id,
+        &recipient,
+        &amount,
+        memo.as_deref(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
 
     // confirma em background com eventos para a UI
     let app2 = app.clone();
     let tx2 = tx_id.clone();
+    let routed = json!({ "finalRecipient": final_recipient, "finalMemo": final_memo });
     tokio::spawn(async move {
-        let _ = app2.emit("tx://progress", json!({ "txId": tx2, "stage": "staged" }));
+        let _ = app2.emit("tx://progress", json!({ "txId": tx2, "stage": "staged", "routed": routed }));
         match nc_wallet::confirm(&client, &tx2, Some(180)).await {
             Ok(outcome) => {
                 let _ = app2.emit("tx://progress", json!({ "txId": tx2, "stage": outcome_marker(&outcome), "outcome": outcome_json(&outcome) }));
@@ -202,6 +240,59 @@ async fn send_ncg(
         }
     });
     Ok(json!({ "txId": tx_id }))
+}
+
+#[tauri::command]
+async fn swap_to_wncg(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    eth_address: String,
+    amount: String,
+) -> Result<serde_json::Value, String> {
+    let session = session_of(&state)?;
+    let client = graphql::GraphQLClient::new(&session.endpoint).map_err(|e| e.to_string())?;
+
+    // validações do swap.tsx: ETH address (EIP-55) + faixa 100..100000
+    if !nc_wallet::verify_eth_address(&eth_address) {
+        return Ok(json!({ "ok": false, "error": "Endereço ETH inválido (checksum)" }));
+    }
+    let amount_f: f64 = amount.trim().parse().map_err(|_| "amount inválido")?;
+    if amount_f < nc_wallet::BRIDGE_MIN || amount_f > nc_wallet::BRIDGE_MAX {
+        return Ok(json!({
+            "ok": false,
+            "error": format!(
+                "swap fora da faixa: mínimo {} NCG, máximo {} NCG",
+                nc_wallet::BRIDGE_MIN, nc_wallet::BRIDGE_MAX
+            ),
+        }));
+    }
+    let fee = nc_wallet::swap_fee(amount_f);
+    let wncg = nc_wallet::ncg_to_wncg(amount_f);
+
+    let tx_id = nc_wallet::swap_to_wncg(&client, &session.key, None, &amount, &eth_address)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let app2 = app.clone();
+    let tx2 = tx_id.clone();
+    tokio::spawn(async move {
+        match nc_wallet::confirm(&client, &tx2, Some(180)).await {
+            Ok(outcome) => {
+                let _ = app2.emit(
+                    "tx://progress",
+                    json!({ "txId": tx2, "stage": outcome_marker(&outcome), "outcome": outcome_json(&outcome) }),
+                );
+            }
+            Err(e) => {
+                let _ = app2.emit("tx://progress", json!({ "txId": tx2, "stage": "error", "error": e.to_string() }));
+            }
+        }
+    });
+    Ok(json!({
+        "txId": tx_id,
+        "fee": (fee * 100.0).round() / 100.0,
+        "wncgEstimate": wncg,
+    }))
 }
 
 fn outcome_marker(o: &nc_wallet::TxOutcome) -> &'static str {
@@ -303,6 +394,17 @@ async fn game_launch(state: State<'_, AppState>) -> Result<serde_json::Value, St
     Ok(json!({ "pid": child.id() }))
 }
 
+/// Nomes conhecidos de planeta (ids do registry, cf. transfer.ts handleDetailView).
+fn planet_name(planet_id: &str) -> &'static str {
+    match planet_id {
+        "0x000000000000" => "Odin",
+        "0x000000000001" => "Heimdall",
+        "0x000000000002" => "Idun",
+        "0x000000000003" => "Thor",
+        _ => "Planet",
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
@@ -317,6 +419,7 @@ fn main() {
             game_check,
             game_update,
             game_launch,
+            swap_to_wncg,
         ])
         .on_window_event(|_window, _event| {})
         .run(tauri::generate_context!())
