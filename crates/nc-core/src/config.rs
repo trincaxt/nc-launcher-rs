@@ -31,6 +31,12 @@ pub struct LauncherConfig {
     /// são sempre re-baixados).
     #[serde(default)]
     pub custom_nodes: Vec<NodeEntry>,
+    /// Idioma da UI ("en", "pt-BR", "ko"...) — Settings do launcher original.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// "Keep launcher on tray when closed" — fechar minimiza para a tray.
+    #[serde(default)]
+    pub keep_on_tray: bool,
 }
 
 pub fn config_path() -> PathBuf {

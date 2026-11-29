@@ -466,6 +466,75 @@ fn planet_name(planet_id: &str) -> &'static str {
     }
 }
 
+// ---------------------------------------------------------------------
+// settings (Language / Keep on tray) + Advanced links do Settings original
+// ---------------------------------------------------------------------
+
+#[tauri::command]
+fn get_settings() -> Result<serde_json::Value, String> {
+    let config = core_config::load();
+    Ok(json!({
+        "language": config.language.unwrap_or_else(|| "en".into()),
+        "keepOnTray": config.keep_on_tray,
+        "launcherVersion": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+#[tauri::command]
+fn save_settings(language: String, keep_on_tray: bool) -> Result<serde_json::Value, String> {
+    let mut config = core_config::load();
+    config.language = Some(language);
+    config.keep_on_tray = keep_on_tray;
+    core_config::save(&config).map_err(|e| e.to_string())?;
+    Ok(json!({ "saved": true }))
+}
+
+#[tauri::command]
+fn open_path(kind: String) -> Result<serde_json::Value, String> {
+    use std::process::Command;
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let target = match kind.as_str() {
+        "logs" => {
+            let dir = std::path::PathBuf::from(&home).join(".config/nc-launcher-rs/logs");
+            let _ = std::fs::create_dir_all(&dir);
+            dir
+        }
+        "keystore" => std::path::PathBuf::from(&home).join(".config/planetarium/keystore"),
+        "config" => core_config::config_path(),
+        other => return Err(format!("caminho desconhecido: {other}")),
+    };
+    if !target.exists() {
+        std::fs::write(&target, "").map_err(|e| e.to_string())?;
+    }
+    Command::new("xdg-open")
+        .arg(&target)
+        .spawn()
+        .map_err(|e| format!("xdg-open falhou: {e}"))?;
+    Ok(json!({ "opened": target.display().to_string() }))
+}
+
+/// `Manual Player Update` do Settings original: força o game update.
+#[tauri::command]
+async fn manual_player_update(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    game_update(app).await
+}
+
+pub fn append_log(line: &str) {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let dir = std::path::PathBuf::from(&home).join(".config/nc-launcher-rs/logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("launcher.log"))
+        .and_then(|mut f| std::io::Write::write_all(&mut f, format!("[{ts}] {line}
+").as_bytes()));
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
@@ -483,8 +552,47 @@ fn main() {
             game_stop,
             game_running,
             swap_to_wncg,
+            get_settings,
+            save_settings,
+            open_path,
+            manual_player_update,
         ])
-        .on_window_event(|_window, _event| {})
+        .on_window_event(|window, event| {
+            // "Keep launcher on tray when closed": esconder em vez de fechar
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if core_config::load().keep_on_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .setup(|app| {
+            // tray: ícone + menu (Abrir / Sair) — fechar só pelo Sair da tray
+            use tauri::menu::{Menu, MenuItem};
+            use tauri::tray::TrayIconBuilder;
+            let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            TrayIconBuilder::with_id("main-tray")
+                .icon(app.default_window_icon().unwrap().clone())
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "quit" => {
+                        append_log("sair pela tray");
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .build(app)?;
+            append_log("launcher iniciado");
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("falha ao iniciar o nc-launcher-rs");
 }

@@ -365,10 +365,70 @@ $("menu-explorer").onclick = () => {
 $("menu-discord").onclick = () => window.open("https://discord.gg/planetarium");
 $("menu-settings").onclick = async () => {
   await loadNodesIntoSettings();
+  await loadSettings();
   $("ov-settings").classList.add("show");
 };
 document.querySelectorAll(".ov-close").forEach((b) => {
   b.onclick = () => $(b.dataset.close).classList.remove("show");
+});
+
+// ---------------------------------------------------------------- settings
+async function loadSettings() {
+  try {
+    const s = await invoke("get_settings");
+    $("set-language").value = s.language || "en";
+    $("set-tray").checked = !!s.keepOnTray;
+    set("launcher-version", s.launcherVersion);
+  } catch (e) {
+    console.error("get_settings:", e);
+  }
+}
+
+$("btn-save-settings").onclick = async () => {
+  try {
+    await invoke("save_settings", {
+      language: $("set-language").value,
+      keepOnTray: $("set-tray").checked,
+    });
+    set("launcher-version", $("launcher-version").textContent + " — salvo ✓");
+  } catch (e) {
+    console.error("save_settings:", e);
+  }
+};
+
+document.querySelectorAll(".adv").forEach((b) => {
+  b.onclick = async () => {
+    try {
+      await invoke("open_path", { kind: b.dataset.open });
+    } catch (e) {
+      console.error("open_path:", e);
+    }
+  };
+});
+
+// Manual Player Update — mesmo fluxo do game update com barra própria
+$("btn-manual-update").onclick = async () => {
+  $("btn-manual-update").disabled = true;
+  $("set-dl-progress").style.display = "block";
+  set("set-update-status", "baixando…");
+  try {
+    await invoke("game_update");
+    set("set-update-status", "instalado ✓", "ok");
+    await loadGame();
+  } catch (e) {
+    set("set-update-status", String(e), "err");
+  } finally {
+    $("btn-manual-update").disabled = false;
+    setTimeout(() => { $("set-dl-progress").style.display = "none"; }, 1500);
+  }
+};
+
+listen("game://progress", (event) => {
+  const p = event.payload;
+  if (p.percent !== undefined) {
+    $("set-dl-bar").style.width = `${p.percent}%`;
+    set("set-update-status", `${p.percent}% (${(p.transferred / 1e9).toFixed(2)} GB)`);
+  }
 });
 
 // ---------------------------------------------------------------- boot

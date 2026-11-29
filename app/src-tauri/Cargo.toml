@@ -10,7 +10,7 @@ description = "Shell Tauri 2 do nc-launcher-rs — UI enxuta, sem Chromium"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde_json.workspace = true
 anyhow.workspace = true
 hex.workspace = true
