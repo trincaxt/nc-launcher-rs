@@ -319,26 +319,31 @@ listen("tx://progress", (event) => {
   }
 });
 
-// ---------------------------------------------------------------- game// ---------------------------------------------------------------- game
+// ---------------------------------------------------------------- game
 async function refreshGameButton() {
   try {
     const s = await invoke("game_running");
     if (s.running) {
       $("btn-launch").textContent = "⏹ STOP";
+      $("btn-launch").disabled = false;
       $("btn-launch").onclick = async () => {
         try {
           await invoke("game_stop");
-          set("game-msg", "jogo encerrado (SIGTERM)");
+          set("game-msg", "jogo encerrado");
+          setTimeout(refreshGameButton, 500);
         } catch (e) {
           set("game-msg", String(e), "err");
         }
       };
     } else {
-      $("btn-launch").textContent = "▶ JOGAR";
+      $("btn-launch").textContent = "Start";
+      $("btn-launch").disabled = false;
       $("btn-launch").onclick = launchGame;
     }
   } catch {
-    $("btn-launch").textContent = "▶ JOGAR";
+    $("btn-launch").textContent = "Start";
+    $("btn-launch").disabled = false;
+    $("btn-launch").onclick = launchGame;
   }
 }
 
@@ -378,20 +383,6 @@ async function loadGame() {
     set("game-msg", `game check: ${e}`, "err");
   }
 }
-
-$("btn-launch").onclick = async () => {
-  if (!loggedIn) { set("game-msg", "faça login antes de jogar", "err"); return; }
-  $("btn-launch").disabled = true;
-  set("game-msg", "preparando (APV do nó + args)…");
-  try {
-    const r = await invoke("game_launch");
-    set("game-msg", `jogo rodando (pid ${r.pid}) ✓`, "ok");
-  } catch (e) {
-    set("game-msg", String(e), "err");
-  } finally {
-    $("btn-launch").disabled = false;
-  }
-};
 
 listen("game://progress", (event) => {
   const p = event.payload;

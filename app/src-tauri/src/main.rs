@@ -499,12 +499,13 @@ async fn game_launch(
 
 /// `game stop` — encerra o processo do jogo (SIGTERM).
 #[tauri::command]
-fn game_stop(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let guard = state.game_pid.lock().unwrap();
-    if let Some(pid) = guard.as_ref() {
+fn game_stop(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let mut guard = state.game_pid.lock().unwrap();
+    if let Some(pid) = guard.take() {
         unsafe {
-            libc::kill(*pid as i32, libc::SIGTERM);
+            libc::kill(pid as i32, libc::SIGTERM);
         }
+        let _ = app.emit("game://exited", json!({ "pid": pid }));
         return Ok(json!({ "stopped": true, "pid": pid }));
     }
     Ok(json!({ "stopped": false }))
