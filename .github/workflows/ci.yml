@@ -54,4 +54,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@cargo-audit
-      - run: cargo audit
+      # RUSTSEC-2026-0387 (crypto-bigint 0.5.5) vem transitivamente do k256 0.13.4;
+      # será removido quando toda a stack RustCrypto (k256 0.14 / aes / pbkdf2 / digest 0.11) estabilizar.
+      - run: cargo audit --ignore RUSTSEC-2026-0387
