@@ -264,25 +264,35 @@ pub async fn update_player(
         }
     }
     drop(out);
-    if server_total > 0 && transferred != server_total {
+    if let Err(e) = verify_download_size(transferred, server_total, file.size) {
         let _ = std::fs::remove_file(&tarball_path);
-        bail!(
-            "tamanho divergiu do content_length: esperado {}, baixados {}",
-            server_total,
-            transferred
-        );
-    }
-    if file.size > 0 && transferred != file.size {
-        // o manifest oficial declara o MESMO size para as 3 plataformas
-        // (bug conhecido do latest.json deles) — confiamos no CDN
-        eprintln!(
-            "[player] aviso: manifest declara {} bytes mas o CDN entregou {} (bug de manifest deles)",
-            file.size,
-            transferred
-        );
+        return Err(e);
     }
 
     extract_and_version(channel, &tarball_path, &manifest)
+}
+
+/// Content-Length é a fonte de verdade; o `size` do manifest oficial é o
+/// mesmo para as 3 plataformas (bug conhecido), então só divergência sem
+/// Content-Length aborta.
+fn verify_download_size(transferred: u64, server_total: u64, manifest_size: u64) -> Result<()> {
+    if server_total > 0 {
+        if transferred != server_total {
+            bail!(
+                "tamanho divergiu do content_length: esperado {server_total}, baixados {transferred}"
+            );
+        }
+        if manifest_size > 0 && transferred != manifest_size {
+            eprintln!(
+                "[player] aviso: manifest declara {manifest_size} bytes mas o CDN entregou {transferred} (bug de manifest deles)"
+            );
+        }
+        return Ok(());
+    }
+    if manifest_size > 0 && transferred != manifest_size {
+        bail!("tamanho divergiu do manifesto: esperado {manifest_size}, baixados {transferred}");
+    }
+    Ok(())
 }
 
 /// Extração + version.json (fase final do update_player, reusada pelo cache).
@@ -300,6 +310,7 @@ fn extract_and_version(channel: Channel, tarball_path: &std::path::Path, manifes
     } else {
         extract_tar_gz(tarball_path, &player_dir)?;
     }
+    ensure_game_executable(channel);
     write_local_version(channel, manifest.version)?;
     let _ = std::fs::remove_file(tarball_path);
     Ok(manifest.version)
@@ -349,7 +360,7 @@ fn extract_tar_gz(tarball: &std::path::Path, dest: &std::path::Path) -> Result<(
         .with_context(|| format!("abrir {}", tarball.display()))?;
     let gz = flate2::read::GzDecoder::new(file);
     let mut archive = tar::Archive::new(gz);
-    archive.set_preserve_permissions(true);
+    // default false: mascara SUID/SGID/sticky (mesma política do zip)
     for entry in archive.entries()? {
         let mut entry = entry.context("entrada do tarball")?;
         let path = entry.path()?.to_path_buf();
@@ -361,6 +372,19 @@ fn extract_tar_gz(tarball: &std::path::Path, dest: &std::path::Path) -> Result<(
     }
     Ok(())
 }
+
+/// Garante o bit de execução no binário do jogo após extrair (Unix).
+#[cfg(unix)]
+fn ensure_game_executable(channel: Channel) {
+    use std::os::unix::fs::PermissionsExt;
+    let binary = game_binary(channel);
+    if binary.is_file() {
+        let _ = std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[cfg(not(unix))]
+fn ensure_game_executable(_channel: Channel) {}
 
 // ---------------------------------------------------------------------
 // launch
@@ -610,7 +634,8 @@ mod tests {
             let file = std::fs::File::create(&zip_path).unwrap();
             let mut zw = zip::ZipWriter::new(file);
             let opts = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
+                .compression_method(zip::CompressionMethod::Deflated)
+                .unix_permissions(0o4755);
             zw.start_file("NineChronicles.exe", opts).unwrap();
             zw.write_all(b"exe").unwrap();
             zw.start_file("NineChronicles_Data/app.info", opts).unwrap();
@@ -625,7 +650,63 @@ mod tests {
         assert!(dest.join("NineChronicles.exe").is_file());
         assert!(dest.join("NineChronicles_Data/app.info").is_file());
         assert!(!tmp.join("escape.txt").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dest.join("NineChronicles.exe"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o7000, 0, "SUID/SGID/sticky preservado: {mode:o}");
+            assert_ne!(mode & 0o100, 0, "bit de execução perdido: {mode:o}");
+        }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn extract_tar_gz_strips_suid_and_keeps_exec() {
+        let tmp = std::env::temp_dir().join(format!("ncl-tar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let tar_path = tmp.join("player.tar.gz");
+        {
+            let file = std::fs::File::create(&tar_path).unwrap();
+            let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+            let mut builder = tar::Builder::new(gz);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(3);
+            header.set_mode(0o4755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "NineChronicles", &b"exe"[..])
+                .unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        let dest = tmp.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        extract_tar_gz(&tar_path, &dest).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dest.join("NineChronicles"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o7000, 0, "SUID/SGID/sticky preservado: {mode:o}");
+            assert_ne!(mode & 0o100, 0, "bit de execução perdido: {mode:o}");
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn download_size_policy_prefers_content_length() {
+        assert!(verify_download_size(100, 100, 100).is_ok());
+        // manifest oficial repete o size das 3 plataformas: CDN manda
+        assert!(verify_download_size(100, 100, 90).is_ok());
+        assert!(verify_download_size(100, 0, 100).is_ok());
+        assert!(verify_download_size(90, 100, 100).is_err());
+        // sem Content-Length, o manifest é a única referência
+        assert!(verify_download_size(90, 0, 100).is_err());
     }
 
     /// O manifest REAL do canal main (leitura, sem download do tarball).

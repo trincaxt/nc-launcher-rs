@@ -261,8 +261,13 @@ async fn swap_to_wncg(
     if !nc_wallet::verify_eth_address(&eth_address) {
         return Ok(json!({ "ok": false, "error": "Endereço ETH inválido (checksum)" }));
     }
-    let amount_f: f64 = amount.trim().parse().map_err(|_| "amount inválido")?;
-    if amount_f < nc_wallet::BRIDGE_MIN || amount_f > nc_wallet::BRIDGE_MAX {
+    let amount = match nc_wallet::NcgAmount::parse(&amount) {
+        Ok(a) => a,
+        Err(_) => {
+            return Ok(json!({ "ok": false, "error": "valor inválido (use decimal, ex.: 1.5)" }))
+        }
+    };
+    if !amount.in_swap_range() {
         return Ok(json!({
             "ok": false,
             "error": format!(
@@ -271,8 +276,9 @@ async fn swap_to_wncg(
             ),
         }));
     }
-    let fee = nc_wallet::swap_fee(amount_f);
-    let wncg = nc_wallet::ncg_to_wncg(amount_f);
+    let fee = nc_wallet::swap_fee(amount).as_f64();
+    let wncg = nc_wallet::ncg_to_wncg(amount).as_f64();
+    let amount = amount.to_decimal_string();
 
     let tx_id = nc_wallet::swap_to_wncg(&client, &session.key, None, &amount, &eth_address)
         .await
@@ -301,12 +307,17 @@ async fn swap_to_wncg(
 }
 
 #[tauri::command]
-fn swap_estimate(amount: f64) -> Result<serde_json::Value, String> {
-    if !amount.is_finite() || !(100.0..=100_000.0).contains(&amount) {
-        return Err("swap fora da faixa: mínimo 100 NCG, máximo 100000 NCG".into());
+fn swap_estimate(amount: String) -> Result<serde_json::Value, String> {
+    let amount = nc_wallet::NcgAmount::parse(&amount).map_err(|e| e.to_string())?;
+    if !amount.in_swap_range() {
+        return Err(format!(
+            "swap fora da faixa: mínimo {} NCG, máximo {} NCG",
+            nc_wallet::BRIDGE_MIN,
+            nc_wallet::BRIDGE_MAX
+        ));
     }
-    let fee = nc_wallet::swap_fee(amount);
-    let wncg = nc_wallet::ncg_to_wncg(amount);
+    let fee = nc_wallet::swap_fee(amount).as_f64();
+    let wncg = nc_wallet::ncg_to_wncg(amount).as_f64();
     Ok(json!({
         "fee": (fee * 100.0).round() / 100.0,
         "wncgEstimate": wncg,

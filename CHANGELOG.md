@@ -10,13 +10,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Key Export QR Code:** Export encrypted Web3 v3 keystore JSON as a blurred SVG QR code with Show/Hide toggle and one-click address copy.
 - **Theme Switcher:** Switch between the `Official (9c-launcher)` UI layout/assets and the `Community (art.jpg)` theme in Settings.
 - **Mead Pledge (P2):** `get_pledge_status` and `approve_pledge` GraphQL + wallet signing flow with HUD status indicator.
-- **GitHub & Security:** `SECURITY.md`, `CONTRIBUTING.md`, `NOTICE`, GitHub Actions CI & Linux release workflows, Dependabot, restricted Tauri 2 CSP, `zeroize` on unlocked keys, and `stdin` password support in CLI.
+- **GitHub & Security:** `SECURITY.md`, `CONTRIBUTING.md`, `NOTICE`, GitHub Actions CI & Linux/Windows/macOS release workflows, Dependabot, restricted Tauri 2 CSP, `zeroize` on unlocked keys, and `stdin` password support in CLI.
 
 ### Fixed
 - `swap_estimate` backend command wired for live WNCG swap fee/output estimation.
 - Interplanetary `send_ncg` target planet selection in the UI.
 - Game `Stop` -> `Start` button state reset and window dimensions (`1300x768`).
 - `export_keystore_qr` address matching normalized without `0x` prefix.
+
+## [0.1.2] - 2026-12-03
+
+### Fixed
+- **Cross-platform entropy:** keystore creation and salts use `getrandom` instead of `/dev/urandom`; wallet creation now works on Windows.
+- **Exact NCG amounts:** transfer/swap values are parsed as decimal `u128` atomic units (18 decimals) and reject NaN, infinity, negatives, exponents, and more than 18 decimal places before signing.
+- **Integer swap math:** bridge fee, WNCG estimate, and the 100–100,000 NCG range no longer use `f64`.
+- **KDF DoS caps:** imported keystores are rejected above PBKDF2 `c = 1,000,000`, scrypt `n = 2^20`, `r/p = 16`, or ~1 GiB of scrypt memory.
+- **Extraction policy:** TAR no longer preserves SUID/SGID/sticky bits, the game binary is forced to `0755`, and downloads abort on size mismatch when `Content-Length` is absent.
+- **`zip` 2.6.1 → 9.9.0:** fixes RUSTSEC-2026-0367/0368/0369/0429/0545/0548.
+
+### Changed
+- README now lists Linux, Windows, and macOS as supported and documents the `--private-key` argv and upstream hash limitations.
 
 ## [0.1.0] - 2026-11-29
 

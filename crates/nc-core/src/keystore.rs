@@ -14,6 +14,40 @@ use sha3::{Digest, Keccak256};
 
 type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
 
+/// Tetos de custo para keystores importados (evita DoS por KDF).
+const PBKDF2_MAX_C: u32 = 1_000_000;
+const SCRYPT_MAX_LOG_N: u8 = 20;
+const SCRYPT_MAX_R: u32 = 16;
+const SCRYPT_MAX_P: u32 = 16;
+const SCRYPT_MAX_MEM: u64 = 1 << 30; // 1 GiB
+
+fn validate_pbkdf2_c(c: u32) -> Result<()> {
+    if c == 0 || c > PBKDF2_MAX_C {
+        bail!("kdfparams.c fora do limite (1..={PBKDF2_MAX_C})");
+    }
+    Ok(())
+}
+
+fn validate_scrypt_params(n: u64, r: u32, p: u32) -> Result<()> {
+    if n < 2 || !n.is_power_of_two() || n > (1u64 << SCRYPT_MAX_LOG_N) {
+        bail!("kdfparams.n fora do limite (potência de 2 até 2^{SCRYPT_MAX_LOG_N})");
+    }
+    if r == 0 || r > SCRYPT_MAX_R {
+        bail!("kdfparams.r fora do limite (1..={SCRYPT_MAX_R})");
+    }
+    if p == 0 || p > SCRYPT_MAX_P {
+        bail!("kdfparams.p fora do limite (1..={SCRYPT_MAX_P})");
+    }
+    let mem = n
+        .checked_mul(r as u64)
+        .and_then(|v| v.checked_mul(128))
+        .ok_or_else(|| anyhow!("kdfparams scrypt overflow"))?;
+    if mem > SCRYPT_MAX_MEM {
+        bail!("kdfparams scrypt exige {mem} bytes (máx {SCRYPT_MAX_MEM})");
+    }
+    Ok(())
+}
+
 /// Diretório de keystore padrão do ecossistema (`getKeyStorePath` do TS).
 pub fn keystore_dir() -> PathBuf {
     crate::config::config_dir().join("planetarium").join("keystore")
@@ -150,9 +184,9 @@ impl Default for KdfParams {
 
 /// Cria uma nova chave, cifra no Web3 Secret Storage v3 e grava no keystore.
 pub fn create_key(passphrase: &str, params: &KdfParams) -> Result<(String, PathBuf)> {
-    use std::io::Read;
     let mut private_bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut private_bytes)?;
+    getrandom::fill(&mut private_bytes)
+        .map_err(|e| anyhow!("falha ao obter entropia do SO: {e}"))?;
 
     let res = (|| -> Result<(String, PathBuf)> {
         let path = save_key(&private_bytes, passphrase, params)?;
@@ -179,6 +213,7 @@ pub fn save_key(private_key_bytes: &[u8; 32], passphrase: &str, params: &KdfPara
 
     let (mut derived, kdf_name, kdfparams) = match params {
         KdfParams::Pbkdf2 { c } => {
+            validate_pbkdf2_c(*c)?;
             let mut dk = vec![0u8; 32];
             pbkdf2::pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, *c, &mut dk);
             (
@@ -188,9 +223,10 @@ pub fn save_key(private_key_bytes: &[u8; 32], passphrase: &str, params: &KdfPara
             )
         }
         KdfParams::Scrypt { n_log2, r, p } => {
-            if *n_log2 == 0 || *n_log2 >= 32 {
-                bail!("n_log2 inválido para scrypt");
+            if *n_log2 == 0 || *n_log2 > SCRYPT_MAX_LOG_N {
+                bail!("n_log2 inválido para scrypt (1..={SCRYPT_MAX_LOG_N})");
             }
+            validate_scrypt_params(1u64 << *n_log2, *r, *p)?;
             let mut dk = vec![0u8; 32];
             let sc_params = scrypt::Params::new(*n_log2, *r, *p, 32).context("params scrypt")?;
             scrypt::scrypt(passphrase.as_bytes(), &salt, &sc_params, &mut dk)?;
@@ -289,12 +325,8 @@ fn month_day_from_days(days: i64, leap: bool) -> (i64, i64) {
 }
 
 fn rand_bytes_16() -> Result<[u8; 16]> {
-    use std::io::Read;
     let mut buf = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-    .context("falha ao abrir /dev/urandom")?
-    .read_exact(&mut buf)
-    .context("falha ao ler entropia de /dev/urandom")?;
+    getrandom::fill(&mut buf).map_err(|e| anyhow!("falha ao obter entropia do SO: {e}"))?;
     Ok(buf)
 }
 
@@ -418,15 +450,14 @@ pub fn decrypt_keystore_bytes(json_text: &str, passphrase: &str) -> Result<[u8; 
         match kdf {
             "pbkdf2" => {
                 let c = u32::try_from(get_int("c")?).context("kdfparams.c inválido")?;
+                validate_pbkdf2_c(c)?;
                 pbkdf2::pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, c, &mut derived);
             }
             "scrypt" => {
                 let n = u64::try_from(get_int("n")?).context("kdfparams.n inválido")?;
-                if n == 0 || !n.is_power_of_two() {
-                    bail!("kdfparams.n deve ser potência de 2");
-                }
                 let r = u32::try_from(get_int("r")?).context("kdfparams.r inválido")?;
                 let p = u32::try_from(get_int("p")?).context("kdfparams.p inválido")?;
+                validate_scrypt_params(n, r, p)?;
                 let log_n = n.trailing_zeros() as u8;
                 let sc_params = scrypt::Params::new(log_n, r, p, dklen)?;
                 scrypt::scrypt(passphrase.as_bytes(), &salt, &sc_params, &mut derived)?;
@@ -505,6 +536,52 @@ mod tests {
         assert!(validate_keystore_json(lower));
         assert!(validate_keystore_json(&upper));
         assert!(!validate_keystore_json("{\"version\": \"3\"}"));
+    }
+
+    #[test]
+    fn kdf_limits_reject_expensive_keystores() {
+        let doc = |kdf: &str, params: Value| {
+            json!({
+                "version": 3, "id": "x", "address": "0xabc",
+                "crypto": {
+                    "ciphertext": "00",
+                    "cipherparams": {"iv": "00000000000000000000000000000000"},
+                    "cipher": "aes-128-ctr",
+                    "kdf": kdf,
+                    "kdfparams": params,
+                    "mac": "0000000000000000000000000000000000000000000000000000000000000000"
+                }
+            })
+            .to_string()
+        };
+
+        let pbkdf2 = doc(
+            "pbkdf2",
+            json!({"dklen": 32, "c": PBKDF2_MAX_C + 1, "prf": "hmac-sha256", "salt": "00"}),
+        );
+        let err = decrypt_keystore_bytes(&pbkdf2, "x").unwrap_err().to_string();
+        assert!(err.contains("limite"), "{err}");
+
+        let scrypt_n = doc(
+            "scrypt",
+            json!({"dklen": 32, "n": 1u64 << (SCRYPT_MAX_LOG_N + 1), "r": 8, "p": 1, "salt": "00"}),
+        );
+        let err = decrypt_keystore_bytes(&scrypt_n, "x").unwrap_err().to_string();
+        assert!(err.contains("limite"), "{err}");
+
+        let scrypt_mem = doc(
+            "scrypt",
+            json!({"dklen": 32, "n": 1u64 << SCRYPT_MAX_LOG_N, "r": 16, "p": 1, "salt": "00"}),
+        );
+        let err = decrypt_keystore_bytes(&scrypt_mem, "x").unwrap_err().to_string();
+        assert!(err.contains("bytes"), "{err}");
+
+        let scrypt_p = doc(
+            "scrypt",
+            json!({"dklen": 32, "n": 1024, "r": 8, "p": SCRYPT_MAX_P + 1, "salt": "00"}),
+        );
+        let err = decrypt_keystore_bytes(&scrypt_p, "x").unwrap_err().to_string();
+        assert!(err.contains("limite"), "{err}");
     }
 
     #[test]

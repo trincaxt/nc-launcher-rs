@@ -413,7 +413,7 @@ async fn run_send(args: &[String]) -> Result<i32> {
         bail!("uso: send <recipient> <amount> [memo] --pass-env [--dry-run]");
     }
     let recipient = positional[0];
-    let amount = positional[1];
+    let amount = nc_wallet::NcgAmount::parse(positional[1])?.to_decimal_string();
     let memo = positional.get(2).map(|s| s.as_str());
     let dry_run = opts.contains_key("dry-run");
 
@@ -445,7 +445,7 @@ async fn run_send(args: &[String]) -> Result<i32> {
                 &pk_uncompressed,
                 &hex::encode(addr20),
                 &nc_core::address::without_prefix(recipient),
-                amount,
+                &amount,
                 memo,
             )
             .await?;
@@ -455,7 +455,7 @@ async fn run_send(args: &[String]) -> Result<i32> {
         return Ok(0);
     }
 
-    let tx_id = nc_wallet::transfer_asset(&gql, &key, recipient, amount, memo).await?;
+    let tx_id = nc_wallet::transfer_asset(&gql, &key, recipient, &amount, memo).await?;
     println!("TX transmitida: {tx_id}");
     println!("acompanhe com: nc-launcher confirm {tx_id}");
     Ok(0)

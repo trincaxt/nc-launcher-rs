@@ -24,3 +24,4 @@ reqwest.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 dirs.workspace = true
+getrandom.workspace = true

@@ -24,16 +24,17 @@
 - **Desktop App (`app/`) & CLI (`cli/`):** Official-aligned UI + switchable Community theme, node selector with automatic failover, system tray, and scriptable CLI.
 
 ### Platform Support
-- **Linux (x86_64):** Supported today (`.AppImage`, `.deb`, and native CLI).
-- **Windows / macOS:** Planned — `nc-core` and `nc-wallet` are pure Rust, while `nc-game` (player `.zip` / `.exe` / `.app`) and `app/src-tauri` process/folder helpers currently target Linux (`Linux.tar.gz`, `libc::kill`, `xdg-open`).
+- **Linux (x86_64):** `.AppImage`, `.deb`, and native CLI.
+- **Windows (x86_64):** `.msi`, NSIS `-setup.exe`, and CLI `.exe`.
+- **macOS (universal):** `.dmg` for Apple Silicon + Intel, and a universal CLI binary.
 
-### Build & Run (Linux)
+### Build & Run
 
 ```bash
 # Desktop bundles (.AppImage / .deb)
 cd app && npx @tauri-apps/cli build
-# → target/release/bundle/appimage/nc-launcher-rs_0.1.0_amd64.AppImage
-# → target/release/bundle/deb/nc-launcher-rs_0.1.0_amd64.deb
+# → target/release/bundle/appimage/nc-launcher-rs_0.1.2_amd64.AppImage
+# → target/release/bundle/deb/nc-launcher-rs_0.1.2_amd64.deb
 
 # CLI
 cargo build --release -p nc-launcher
@@ -60,6 +61,7 @@ cli/             # nc-launcher CLI
 
 ### Security & Documentation
 - Security policy & vulnerability reporting: [SECURITY.md](SECURITY.md)
+- Known limitations (`--private-key` argv, upstream manifest without hashes, unsigned Windows/macOS bundles): [SECURITY.md#known-limitations](SECURITY.md#known-limitations)
 - Contributing & local checks: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Release history: [CHANGELOG.md](CHANGELOG.md)
 
@@ -76,4 +78,4 @@ cli/             # nc-launcher CLI
 | **P0** | Keystore Web3 v3 + wallet NCG (`balance`/`send`) + node selector + CLI | ✅ Concluído |
 | **P1** | Game manager (`nc-game`) + app desktop Tauri 2 (Login, Lobby, QR Code, Temas, Tray) | ✅ Concluído |
 | **P2** | Mead Pledge (`approvePledge`), bridge fee, roteamento interplanetário e `swap_to_wncg` | ✅ Concluído |
-| **P3** | CI/CD (GitHub Actions), `SECURITY.md`, releases Linux com SHA-256 e suporte Windows/macOS | 🚧 CI/Releases prontos; Windows/macOS em andamento |
+| **P3** | CI/CD (GitHub Actions), `SECURITY.md`, releases Linux/Windows/macOS com SHA-256 | ✅ Concluído |

@@ -260,13 +260,14 @@ $("memo").addEventListener("input", () => {
 
 // estimativa de WNCG ao digitar
 $("swap-amount").addEventListener("input", async () => {
-  const amt = parseFloat($("swap-amount").value);
-  if (isNaN(amt) || amt < 100 || amt > 100000) {
+  const raw = $("swap-amount").value.trim();
+  const amt = parseFloat(raw);
+  if (!raw || isNaN(amt) || amt < 100 || amt > 100000) {
     set("swap-estimate", amt > 0 ? "fora da faixa (100–100.000 NCG)" : "—");
     return;
   }
   try {
-    const r = await invoke("swap_estimate", { amount: amt });
+    const r = await invoke("swap_estimate", { amount: raw });
     set("swap-estimate", `≈ ${r.wncgEstimate.toFixed(2)} WNCG (taxa ${r.fee.toFixed(2)} NCG)`);
   } catch (e) {
     set("swap-estimate", String(e), "err");

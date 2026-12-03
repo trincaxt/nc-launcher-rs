@@ -12,6 +12,95 @@ use k256::ecdsa::SigningKey;
 
 use nc_core::{address, graphql::GraphQLClient, signer, tx};
 
+/// NCG usa 18 casas decimais on-chain.
+pub const NCG_DECIMALS: u32 = 18;
+const NCG_SCALE: u128 = 1_000_000_000_000_000_000;
+
+/// Valor NCG em unidades atômicas (10^-18), sem f64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NcgAmount(u128);
+
+impl NcgAmount {
+    /// Parse decimal exato: rejeita NaN/inf, negativos, expoentes e mais de 18 casas.
+    pub fn parse(input: &str) -> Result<Self> {
+        let s = input.trim();
+        if s.is_empty() {
+            bail!("amount vazio");
+        }
+        let s = s.strip_prefix('+').unwrap_or(s);
+        if s.starts_with('-') {
+            bail!("amount não pode ser negativo: '{input}'");
+        }
+        let (int_part, frac_part) = s.split_once('.').unwrap_or((s, ""));
+        if int_part.is_empty() && frac_part.is_empty() {
+            bail!("amount inválido: '{input}'");
+        }
+        if !int_part.bytes().all(|b| b.is_ascii_digit())
+            || !frac_part.bytes().all(|b| b.is_ascii_digit())
+        {
+            bail!("amount inválido: '{input}'");
+        }
+        if frac_part.len() > NCG_DECIMALS as usize {
+            bail!("amount com mais de {NCG_DECIMALS} casas decimais: '{input}'");
+        }
+        let int_val: u128 = if int_part.is_empty() {
+            0
+        } else {
+            int_part
+                .parse()
+                .map_err(|_| anyhow!("amount grande demais: '{input}'"))?
+        };
+        let mut frac_val: u128 = if frac_part.is_empty() {
+            0
+        } else {
+            frac_part
+                .parse()
+                .map_err(|_| anyhow!("amount inválido: '{input}'"))?
+        };
+        for _ in frac_part.len()..NCG_DECIMALS as usize {
+            frac_val = frac_val
+                .checked_mul(10)
+                .ok_or_else(|| anyhow!("amount grande demais: '{input}'"))?;
+        }
+        let atomic = int_val
+            .checked_mul(NCG_SCALE)
+            .and_then(|v| v.checked_add(frac_val))
+            .ok_or_else(|| anyhow!("amount grande demais: '{input}'"))?;
+        Ok(Self(atomic))
+    }
+
+    pub fn atomic(self) -> u128 {
+        self.0
+    }
+
+    pub fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn in_swap_range(self) -> bool {
+        (BRIDGE_MIN_ATOMIC..=BRIDGE_MAX_ATOMIC).contains(&self.0)
+    }
+
+    /// Forma decimal canônica (sem expoente, sem zeros à direita).
+    pub fn to_decimal_string(self) -> String {
+        let int = self.0 / NCG_SCALE;
+        let frac = self.0 % NCG_SCALE;
+        if frac == 0 {
+            return int.to_string();
+        }
+        let mut frac = format!("{frac:018}");
+        while frac.ends_with('0') {
+            frac.pop();
+        }
+        format!("{int}.{frac}")
+    }
+
+    /// Apenas para exibição/estimativa na UI — nunca para validar ou calcular.
+    pub fn as_f64(self) -> f64 {
+        self.0 as f64 / NCG_SCALE as f64
+    }
+}
+
 /// Resultado de confirmação (paridade dos listeners de transfer.ts).
 #[derive(Debug, Clone)]
 pub enum TxOutcome {
@@ -41,10 +130,11 @@ pub async fn transfer_asset(
     if recipient.is_empty() {
         bail!("recipient vazio");
     }
-    amount
-        .trim()
-        .parse::<f64>()
-        .map_err(|_| anyhow!("amount inválido: '{amount}'"))?;
+    let amount = NcgAmount::parse(amount)?;
+    if amount.is_zero() {
+        bail!("valor deve ser maior que zero");
+    }
+    let amount = amount.to_decimal_string();
 
     let sender_addr20 = address::derive_address(private_key);
     let sender_no_0x = hex::encode(sender_addr20);
@@ -56,7 +146,7 @@ pub async fn transfer_asset(
             &public_key_uncompressed,
             &sender_no_0x,
             &recipient,
-            amount,
+            &amount,
             memo,
         )
         .await?;
@@ -78,9 +168,18 @@ pub async fn swap_to_wncg(
     amount: &str,
     recipient: &str,
 ) -> Result<String> {
+    let amount = NcgAmount::parse(amount)
+        .map_err(|_| anyhow::Error::new(TransferError::AmountInvalid))?;
+    if !amount.in_swap_range() {
+        return Err(anyhow::Error::new(TransferError::OutOfSwapRange {
+            min: BRIDGE_MIN,
+            max: BRIDGE_MAX,
+        }));
+    }
+    let amount = amount.to_decimal_string();
     let bridge =
         bridge_address.unwrap_or("0x9093dd96c4bb6b44A9E0A522e2DE49641F146223");
-    transfer_asset(gql, private_key, bridge, amount, Some(recipient)).await
+    transfer_asset(gql, private_key, bridge, &amount, Some(recipient)).await
 }
 
 /// Status do Mead Pledge do agente (`approved`, `patron_address`).
@@ -180,7 +279,37 @@ mod tests {
             let key = k256::ecdsa::SigningKey::from_slice(&[1u8; 32]).unwrap();
             assert!(transfer_asset(&gql, &key, "", "1", None).await.is_err());
             assert!(transfer_asset(&gql, &key, "0xabcdef", "abc", None).await.is_err());
+            for bad in ["NaN", "inf", "-inf", "-1", "0", "1e3", "1.0000000000000000001"] {
+                assert!(
+                    transfer_asset(&gql, &key, "0xabcdef", bad, None).await.is_err(),
+                    "amount aceito: {bad}"
+                );
+            }
         });
+    }
+
+    #[test]
+    fn amount_parsing_is_exact_and_rejects_non_finite() {
+        assert_eq!(
+            NcgAmount::parse("1.5").unwrap().atomic(),
+            1_500_000_000_000_000_000
+        );
+        assert_eq!(NcgAmount::parse("0.000000000000000001").unwrap().atomic(), 1);
+        assert_eq!(NcgAmount::parse("1.500").unwrap().to_decimal_string(), "1.5");
+        assert_eq!(NcgAmount::parse("0001.0").unwrap().to_decimal_string(), "1");
+        for bad in [
+            "",
+            "NaN",
+            "inf",
+            "-inf",
+            "-1",
+            "1e3",
+            "1.2.3",
+            "1.0000000000000000001",
+            " 1 2 ",
+        ] {
+            assert!(NcgAmount::parse(bad).is_err(), "amount aceito: {bad}");
+        }
     }
 }
 
@@ -188,32 +317,49 @@ mod tests {
 // transferência interplanetária + swap WNCG (port de transfer.tsx/swap.tsx)
 // ---------------------------------------------------------------------
 
-pub const BRIDGE_MIN: f64 = 100.0;
-pub const BRIDGE_MAX: f64 = 100_000.0;
-const BASE_RATE: f64 = 0.01;
-const SURCHARGE_RATE: f64 = 0.02;
-const FIXED_THRESHOLD: f64 = 1_000.0;
-const SURCHARGE_THRESHOLD: f64 = 10_000.0;
+pub const BRIDGE_MIN: u64 = 100;
+pub const BRIDGE_MAX: u64 = 100_000;
+const BRIDGE_MIN_ATOMIC: u128 = BRIDGE_MIN as u128 * NCG_SCALE;
+const BRIDGE_MAX_ATOMIC: u128 = BRIDGE_MAX as u128 * NCG_SCALE;
+const FIXED_THRESHOLD_ATOMIC: u128 = 1_000 * NCG_SCALE;
+const SURCHARGE_THRESHOLD_ATOMIC: u128 = 10_000 * NCG_SCALE;
 /// `SwapAddress` default de transfer.ts.
 pub const WNCG_BRIDGE_ADDRESS: &str = "0x9093dd96c4bb6b44A9E0A522e2DE49641F146223";
 /// Limite de memo do overlay oficial (0/80).
 pub const MEMO_MAX: usize = 80;
 
+/// Divisão com arredondamento para o inteiro mais próximo.
+fn div_round(n: u128, d: u128) -> u128 {
+    n / d + u128::from(n % d >= d.div_ceil(2))
+}
+
 /// Taxa da bridge: base 10 NCG (< 1000), 1% acima; surcharge 2% do que
-/// exceder 10000. Port de bridgeFee.ts.
-pub fn swap_fee(amount: f64) -> f64 {
-    let base = if amount < FIXED_THRESHOLD { 10.0 } else { amount * BASE_RATE };
-    let surcharge = if amount <= SURCHARGE_THRESHOLD {
-        0.0
+/// exceder 10000. Port de bridgeFee.ts, em unidades atômicas.
+pub fn swap_fee(amount: NcgAmount) -> NcgAmount {
+    let base = if amount.atomic() < FIXED_THRESHOLD_ATOMIC {
+        10 * NCG_SCALE
     } else {
-        (amount - SURCHARGE_THRESHOLD) * SURCHARGE_RATE
+        div_round(amount.atomic(), 100)
     };
-    base + surcharge
+    let surcharge = if amount.atomic() <= SURCHARGE_THRESHOLD_ATOMIC {
+        0
+    } else {
+        div_round(
+            amount
+                .atomic()
+                .saturating_sub(SURCHARGE_THRESHOLD_ATOMIC)
+                .saturating_mul(2),
+            100,
+        )
+    };
+    NcgAmount(base + surcharge)
 }
 
 /// Estimativa NCG → WNCG (2 casas), como o campo do overlay de swap mostra.
-pub fn ncg_to_wncg(amount: f64) -> f64 {
-    ((amount - swap_fee(amount)) * 100.0).round() / 100.0
+pub fn ncg_to_wncg(amount: NcgAmount) -> NcgAmount {
+    let net = amount.atomic().saturating_sub(swap_fee(amount).atomic());
+    let cents = div_round(net, NCG_SCALE / 100);
+    NcgAmount(cents * (NCG_SCALE / 100))
 }
 
 /// Erros de validação — cada um vira mensagem na UI.
@@ -222,8 +368,9 @@ pub enum TransferError {
     BadAddress,
     SelfTransfer,
     MemoTooLong,
+    AmountInvalid,
     AmountNotPositive,
-    OutOfSwapRange { min: f64, max: f64 },
+    OutOfSwapRange { min: u64, max: u64 },
     NoBridge { target_planet_id: String },
 }
 
@@ -235,6 +382,7 @@ impl std::fmt::Display for TransferError {
             TransferError::BadAddress => write!(f, "endereço inválido (verifique o checksum 0x… ou use todo minúsculo)"),
             TransferError::SelfTransfer => write!(f, "You can't transfer NCG to yourself."),
             TransferError::MemoTooLong => write!(f, "memo acima de {MEMO_MAX} caracteres"),
+            TransferError::AmountInvalid => write!(f, "valor inválido (use decimal, ex.: 1.5)"),
             TransferError::AmountNotPositive => write!(f, "valor deve ser maior que zero"),
             TransferError::OutOfSwapRange { min, max } => {
                 write!(f, "swap fora da faixa: mínimo {min} NCG, máximo {max} NCG")
@@ -293,13 +441,12 @@ pub async fn transfer_validated(
     if !verify_9c_address(recipient) {
         return Err(anyhow::Error::new(TransferError::BadAddress));
     }
-    let amount_f: f64 = amount
-        .trim()
-        .parse()
-        .map_err(|_| anyhow::Error::new(TransferError::AmountNotPositive))?;
-    if amount_f <= 0.0 {
+    let amount = NcgAmount::parse(amount)
+        .map_err(|_| anyhow::Error::new(TransferError::AmountInvalid))?;
+    if amount.is_zero() {
         return Err(anyhow::Error::new(TransferError::AmountNotPositive));
     }
+    let amount = amount.to_decimal_string();
     if let Some(m) = memo {
         if m.chars().count() > MEMO_MAX {
             return Err(anyhow::Error::new(TransferError::MemoTooLong));
@@ -326,7 +473,7 @@ pub async fn transfer_validated(
         gql,
         private_key,
         &final_recipient,
-        amount,
+        &amount,
         if final_memo.is_empty() { None } else { Some(&final_memo) },
     )
     .await?;
@@ -352,13 +499,19 @@ mod bridge_tests {
 
     #[test]
     fn swap_fee_matches_bridgefee_ts() {
+        let amount = |s: &str| NcgAmount::parse(s).unwrap();
         // base 10 se < 1000; 1% acima; surcharge 2% do excedente > 10000
-        assert_eq!(swap_fee(100.0), 10.0);
-        assert_eq!(swap_fee(999.99), 10.0);
-        assert!((swap_fee(1000.0) - 10.0).abs() < 1e-9);
-        assert!((swap_fee(20000.0) - (200.0 + 200.0)).abs() < 1e-9); // 1% + 2%×10000
+        assert_eq!(swap_fee(amount("100")).to_decimal_string(), "10");
+        assert_eq!(swap_fee(amount("999.99")).to_decimal_string(), "10");
+        assert_eq!(swap_fee(amount("1000")).to_decimal_string(), "10");
+        assert_eq!(swap_fee(amount("20000")).to_decimal_string(), "400"); // 200 + 2%×10000
         // NCG→WNCG desconta a taxa com 2 casas
-        assert!((ncg_to_wncg(100.0) - 90.0).abs() < 1e-9);
+        assert_eq!(ncg_to_wncg(amount("100")).to_decimal_string(), "90");
+        // faixa exata, sem f64
+        assert!(amount("100").in_swap_range());
+        assert!(amount("100000").in_swap_range());
+        assert!(!amount("99.999").in_swap_range());
+        assert!(!amount("100000.000000000000000001").in_swap_range());
     }
 
     #[test]
