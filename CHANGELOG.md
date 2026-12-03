@@ -18,13 +18,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Game `Stop` -> `Start` button state reset and window dimensions (`1300x768`).
 - `export_keystore_qr` address matching normalized without `0x` prefix.
 
+## [0.1.3] - 2026-12-03
+
+### Fixed
+- **NCG decimals:** corrected to the on-chain 2 decimals (v0.1.2 used 18); `0.001` is now rejected locally instead of by the node.
+- **scrypt CPU cap:** added `n*r*p <= 2^25` in addition to the 512 MiB memory cap.
+- **TAR extraction:** switched to `unpack_in` (canonicalized, symlink/traversal safe) with tests for `../` and symlink escape.
+- **Unlock threading:** KDF now runs in `spawn_blocking`, off the Tauri UI/async thread.
+
 ## [0.1.2] - 2026-12-03
 
 ### Fixed
 - **Cross-platform entropy:** keystore creation and salts use `getrandom` instead of `/dev/urandom`; wallet creation now works on Windows.
-- **Exact NCG amounts:** transfer/swap values are parsed as decimal `u128` atomic units (18 decimals) and reject NaN, infinity, negatives, exponents, and more than 18 decimal places before signing.
+- **Exact NCG amounts:** transfer/swap values are parsed as decimal `u128` atomic units with 18 decimals (corrected to 2 in 0.1.3) and reject NaN, infinity, negatives, exponents, and excess decimal places before signing.
 - **Integer swap math:** bridge fee, WNCG estimate, and the 100–100,000 NCG range no longer use `f64`.
-- **KDF DoS caps:** imported keystores are rejected above PBKDF2 `c = 1,000,000`, scrypt `n = 2^20`, `r/p = 16`, or ~1 GiB of scrypt memory.
+- **KDF DoS caps:** imported keystores are rejected above PBKDF2 `c = 1,000,000`, scrypt `n = 2^20`, `r/p = 16`, or 1 GiB of scrypt memory.
 - **Extraction policy:** TAR no longer preserves SUID/SGID/sticky bits, the game binary is forced to `0755`, and downloads abort on size mismatch when `Content-Length` is absent.
 - **`zip` 2.6.1 → 9.9.0:** fixes RUSTSEC-2026-0367/0368/0369/0429/0545/0548.
 

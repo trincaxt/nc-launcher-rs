@@ -365,12 +365,25 @@ fn extract_tar_gz(tarball: &std::path::Path, dest: &std::path::Path) -> Result<(
         let mut entry = entry.context("entrada do tarball")?;
         let path = entry.path()?.to_path_buf();
         // segurança: nada de '../' ou absolute paths dentro do tarball
-        if path.is_absolute() || path.components().any(|c| c == std::path::Component::ParentDir) {
+        if is_suspicious_tar_path(&path) {
             bail!("tarball com caminho suspeito: {}", path.display());
         }
-        entry.unpack(dest.join(&path)).with_context(|| format!("unpack {}", path.display()))?;
+        // unpack_in valida canonicalização/symlinks e recusa caminhos fora de dest
+        if !entry
+            .unpack_in(dest)
+            .with_context(|| format!("unpack {}", path.display()))?
+        {
+            bail!("tarball com caminho suspeito: {}", path.display());
+        }
     }
     Ok(())
+}
+
+fn is_suspicious_tar_path(path: &std::path::Path) -> bool {
+    path.is_absolute()
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
 }
 
 /// Garante o bit de execução no binário do jogo após extrair (Unix).
@@ -707,6 +720,46 @@ mod tests {
         assert!(verify_download_size(90, 100, 100).is_err());
         // sem Content-Length, o manifest é a única referência
         assert!(verify_download_size(90, 0, 100).is_err());
+    }
+
+    #[test]
+    fn tar_path_check_rejects_parent_and_absolute() {
+        assert!(is_suspicious_tar_path(std::path::Path::new("../escape.txt")));
+        assert!(is_suspicious_tar_path(std::path::Path::new("/etc/passwd")));
+        assert!(!is_suspicious_tar_path(std::path::Path::new(
+            "NineChronicles.app/Contents/MacOS/NineChronicles"
+        )));
+    }
+
+    #[test]
+    fn extract_tar_gz_rejects_symlink_escape() {
+        let tmp = std::env::temp_dir().join(format!("ncl-tar-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let tar_path = tmp.join("player.tar.gz");
+        {
+            let file = std::fs::File::create(&tar_path).unwrap();
+            let gz = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+            let mut builder = tar::Builder::new(gz);
+            let mut link = tar::Header::new_gnu();
+            link.set_entry_type(tar::EntryType::Symlink);
+            link.set_size(0);
+            link.set_mode(0o777);
+            builder.append_link(&mut link, "link", "..").unwrap();
+            let mut header = tar::Header::new_gnu();
+            header.set_size(4);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "link/escape.txt", &b"evil"[..])
+                .unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        let dest = tmp.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(extract_tar_gz(&tar_path, &dest).is_err());
+        assert!(!tmp.join("escape.txt").exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// O manifest REAL do canal main (leitura, sem download do tarball).

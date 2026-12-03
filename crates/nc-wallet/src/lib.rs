@@ -12,16 +12,16 @@ use k256::ecdsa::SigningKey;
 
 use nc_core::{address, graphql::GraphQLClient, signer, tx};
 
-/// NCG usa 18 casas decimais on-chain.
-pub const NCG_DECIMALS: u32 = 18;
-const NCG_SCALE: u128 = 1_000_000_000_000_000_000;
+/// NCG usa 2 casas decimais on-chain (WNCG é que usa 18).
+pub const NCG_DECIMALS: u32 = 2;
+const NCG_SCALE: u128 = 100;
 
 /// Valor NCG em unidades atômicas (10^-18), sem f64.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NcgAmount(u128);
 
 impl NcgAmount {
-    /// Parse decimal exato: rejeita NaN/inf, negativos, expoentes e mais de 18 casas.
+    /// Parse decimal exato: rejeita NaN/inf, negativos, expoentes e mais de 2 casas.
     pub fn parse(input: &str) -> Result<Self> {
         let s = input.trim();
         if s.is_empty() {
@@ -88,7 +88,7 @@ impl NcgAmount {
         if frac == 0 {
             return int.to_string();
         }
-        let mut frac = format!("{frac:018}");
+        let mut frac = format!("{frac:0width$}", width = NCG_DECIMALS as usize);
         while frac.ends_with('0') {
             frac.pop();
         }
@@ -279,7 +279,7 @@ mod tests {
             let key = k256::ecdsa::SigningKey::from_slice(&[1u8; 32]).unwrap();
             assert!(transfer_asset(&gql, &key, "", "1", None).await.is_err());
             assert!(transfer_asset(&gql, &key, "0xabcdef", "abc", None).await.is_err());
-            for bad in ["NaN", "inf", "-inf", "-1", "0", "1e3", "1.0000000000000000001"] {
+            for bad in ["NaN", "inf", "-inf", "-1", "0", "1e3", "0.001", "1.000"] {
                 assert!(
                     transfer_asset(&gql, &key, "0xabcdef", bad, None).await.is_err(),
                     "amount aceito: {bad}"
@@ -290,12 +290,9 @@ mod tests {
 
     #[test]
     fn amount_parsing_is_exact_and_rejects_non_finite() {
-        assert_eq!(
-            NcgAmount::parse("1.5").unwrap().atomic(),
-            1_500_000_000_000_000_000
-        );
-        assert_eq!(NcgAmount::parse("0.000000000000000001").unwrap().atomic(), 1);
-        assert_eq!(NcgAmount::parse("1.500").unwrap().to_decimal_string(), "1.5");
+        assert_eq!(NcgAmount::parse("1.5").unwrap().atomic(), 150);
+        assert_eq!(NcgAmount::parse("0.01").unwrap().atomic(), 1);
+        assert_eq!(NcgAmount::parse("1.50").unwrap().to_decimal_string(), "1.5");
         assert_eq!(NcgAmount::parse("0001.0").unwrap().to_decimal_string(), "1");
         for bad in [
             "",
@@ -305,7 +302,8 @@ mod tests {
             "-1",
             "1e3",
             "1.2.3",
-            "1.0000000000000000001",
+            "0.001",
+            "1.000",
             " 1 2 ",
         ] {
             assert!(NcgAmount::parse(bad).is_err(), "amount aceito: {bad}");
@@ -510,8 +508,8 @@ mod bridge_tests {
         // faixa exata, sem f64
         assert!(amount("100").in_swap_range());
         assert!(amount("100000").in_swap_range());
-        assert!(!amount("99.999").in_swap_range());
-        assert!(!amount("100000.000000000000000001").in_swap_range());
+        assert!(!amount("99.99").in_swap_range());
+        assert!(!amount("100000.01").in_swap_range());
     }
 
     #[test]

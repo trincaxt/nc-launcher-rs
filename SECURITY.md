@@ -29,8 +29,9 @@
   SmartScreen/Gatekeeper will warn on first run. Verify downloads against the
   release `SHA256SUMS.txt`.
 - **KDF cost caps:** imported keystores are rejected above PBKDF2
-  `c = 1,000,000`, scrypt `n = 2^20`, `r/p = 16`, or ~1 GiB of scrypt memory.
-  This prevents a malicious keystore from freezing the launcher.
+  `c = 1,000,000`, scrypt `n = 2^20`, `r/p = 16`, 512 MiB of scrypt memory,
+  or `n*r*p > 2^25` work. This prevents a malicious keystore from freezing the
+  launcher; unlock runs in `spawn_blocking` so the UI stays responsive.
 
 ## Reporting a Vulnerability
 

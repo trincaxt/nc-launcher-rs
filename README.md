@@ -24,17 +24,17 @@
 - **Desktop App (`app/`) & CLI (`cli/`):** Official-aligned UI + switchable Community theme, node selector with automatic failover, system tray, and scriptable CLI.
 
 ### Platform Support
-- **Linux (x86_64):** `.AppImage`, `.deb`, and native CLI.
-- **Windows (x86_64):** `.msi`, NSIS `-setup.exe`, and CLI `.exe`.
-- **macOS (universal):** `.dmg` for Apple Silicon + Intel, and a universal CLI binary.
+- **Linux (x86_64):** supported and tested (`.AppImage`, `.deb`, native CLI).
+- **Windows (x86_64):** experimental — CI builds `.msi`, NSIS `-setup.exe`, and CLI `.exe`, but wallet creation/send/game launch were not yet validated on Windows hardware.
+- **macOS (universal):** experimental — CI builds the `.dmg` and universal CLI, but the flow was not yet validated on macOS hardware.
 
 ### Build & Run
 
 ```bash
 # Desktop bundles (.AppImage / .deb)
 cd app && npx @tauri-apps/cli build
-# → target/release/bundle/appimage/nc-launcher-rs_0.1.2_amd64.AppImage
-# → target/release/bundle/deb/nc-launcher-rs_0.1.2_amd64.deb
+# → target/release/bundle/appimage/nc-launcher-rs_0.1.3_amd64.AppImage
+# → target/release/bundle/deb/nc-launcher-rs_0.1.3_amd64.deb
 
 # CLI
 cargo build --release -p nc-launcher
@@ -78,4 +78,4 @@ cli/             # nc-launcher CLI
 | **P0** | Keystore Web3 v3 + wallet NCG (`balance`/`send`) + node selector + CLI | ✅ Concluído |
 | **P1** | Game manager (`nc-game`) + app desktop Tauri 2 (Login, Lobby, QR Code, Temas, Tray) | ✅ Concluído |
 | **P2** | Mead Pledge (`approvePledge`), bridge fee, roteamento interplanetário e `swap_to_wncg` | ✅ Concluído |
-| **P3** | CI/CD (GitHub Actions), `SECURITY.md`, releases Linux/Windows/macOS com SHA-256 | ✅ Concluído |
+| **P3** | CI/CD (GitHub Actions), `SECURITY.md`, releases Linux/Windows/macOS com SHA-256 | ✅ CI/Releases; Windows/macOS experimentais (sem teste em hardware) |

@@ -109,10 +109,13 @@ async fn login(state: State<'_, AppState>, key_address: String, password: String
         .iter()
         .find(|(addr, _)| addr.eq_ignore_ascii_case(&key_address))
         .ok_or_else(|| format!("chave não encontrada: {key_address}"))?;
-    let bytes = zeroize::Zeroizing::new(
-        keystore::unlock_key(path, &password)
-            .map_err(|e| if e.to_string().contains("MAC") { "senha incorreta".to_string() } else { e.to_string() })?,
-    );
+    // KDF é CPU-bound: nunca na thread da UI/runtime async
+    let path = path.clone();
+    let bytes = tokio::task::spawn_blocking(move || keystore::unlock_key(&path, &password))
+        .await
+        .map_err(|e| format!("unlock task falhou: {e}"))?
+        .map_err(|e| if e.to_string().contains("MAC") { "senha incorreta".to_string() } else { e.to_string() })?;
+    let bytes = zeroize::Zeroizing::new(bytes);
     let key = SigningKey::from_slice(&bytes[..]).map_err(|e| e.to_string())?;
     let addr20 = address::derive_address(&key);
     let (endpoint, _) = nodes::current_endpoint().await.map_err(|e| e.to_string())?;

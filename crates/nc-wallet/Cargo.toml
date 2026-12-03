@@ -8,6 +8,7 @@ description = "Wallet NCG do nc-launcher-rs: balance, transferAsset, confirma√ß√
 
 [dev-dependencies]
 tokio = { workspace = true }
+getrandom.workspace = true
 
 [dependencies]
 nc-core = { path = "../nc-core" }

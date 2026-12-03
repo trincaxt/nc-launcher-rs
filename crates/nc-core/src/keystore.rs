@@ -19,7 +19,8 @@ const PBKDF2_MAX_C: u32 = 1_000_000;
 const SCRYPT_MAX_LOG_N: u8 = 20;
 const SCRYPT_MAX_R: u32 = 16;
 const SCRYPT_MAX_P: u32 = 16;
-const SCRYPT_MAX_MEM: u64 = 1 << 30; // 1 GiB
+const SCRYPT_MAX_MEM: u64 = 512 << 20; // 512 MiB
+const SCRYPT_MAX_WORK: u64 = 1 << 25; // n*r*p
 
 fn validate_pbkdf2_c(c: u32) -> Result<()> {
     if c == 0 || c > PBKDF2_MAX_C {
@@ -37,6 +38,13 @@ fn validate_scrypt_params(n: u64, r: u32, p: u32) -> Result<()> {
     }
     if p == 0 || p > SCRYPT_MAX_P {
         bail!("kdfparams.p fora do limite (1..={SCRYPT_MAX_P})");
+    }
+    let work = n
+        .checked_mul(r as u64)
+        .and_then(|v| v.checked_mul(p as u64))
+        .ok_or_else(|| anyhow!("kdfparams scrypt overflow"))?;
+    if work > SCRYPT_MAX_WORK {
+        bail!("kdfparams scrypt custo alto demais ({work} > {SCRYPT_MAX_WORK})");
     }
     let mem = n
         .checked_mul(r as u64)
@@ -582,6 +590,14 @@ mod tests {
         );
         let err = decrypt_keystore_bytes(&scrypt_p, "x").unwrap_err().to_string();
         assert!(err.contains("limite"), "{err}");
+
+        // memória ok, mas n*r*p estoura o teto de CPU
+        let scrypt_work = doc(
+            "scrypt",
+            json!({"dklen": 32, "n": 1u64 << 19, "r": 8, "p": 16, "salt": "00"}),
+        );
+        let err = decrypt_keystore_bytes(&scrypt_work, "x").unwrap_err().to_string();
+        assert!(err.contains("custo"), "{err}");
     }
 
     #[test]
