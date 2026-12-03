@@ -4,7 +4,22 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      cargo-deps:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "aes"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "ctr"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "hmac"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "pbkdf2"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "scrypt"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
