@@ -2179,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "nc-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "anyhow",
@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "nc-game"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2218,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "nc-launcher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "hex",
@@ -2232,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "nc-launcher-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "hex",
@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "nc-wallet"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "hex",
