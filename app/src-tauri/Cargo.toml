@@ -18,7 +18,7 @@ k256.workspace = true
 libc = "0.2"
 tokio.workspace = true
 zeroize.workspace = true
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 nc-core = { path = "../../crates/nc-core" }
 nc-wallet = { path = "../../crates/nc-wallet" }
 nc-game = { path = "../../crates/nc-game" }
