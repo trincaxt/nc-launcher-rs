@@ -313,7 +313,11 @@ fn extract_zip(archive_path: &std::path::Path, dest: &std::path::Path) -> Result
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).context("entrada do zip")?;
         let Some(rel_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-            bail!("zip com caminho suspeito: {}", entry.name());
+            let name = entry
+                .name()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|_| "<nome inválido>".into());
+            bail!("zip com caminho suspeito: {name}");
         };
         let out_path = dest.join(&rel_path);
         if entry.is_dir() {
@@ -328,7 +332,11 @@ fn extract_zip(archive_path: &std::path::Path, dest: &std::path::Path) -> Result
             #[cfg(unix)]
             if let Some(mode) = entry.unix_mode() {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(mode));
+                // nunca preserva SUID/SGID/sticky de um zip (RUSTSEC-2026-0367)
+                let _ = std::fs::set_permissions(
+                    &out_path,
+                    std::fs::Permissions::from_mode(mode & 0o777),
+                );
             }
         }
     }
