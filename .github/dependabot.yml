@@ -20,6 +20,12 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "scrypt"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "k256"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "sha2"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "sha3"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
