@@ -27,3 +27,5 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs", 
 uuid = { version = "1", features = ["v4"] }
 tar = "0.4"
 flate2 = "1"
+dirs = "7"
+zip = { version = "2", default-features = false, features = ["deflate"] }

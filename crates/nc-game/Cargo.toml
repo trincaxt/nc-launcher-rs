@@ -16,3 +16,4 @@ tokio.workspace = true
 hex.workspace = true
 tar.workspace = true
 flate2.workspace = true
+zip.workspace = true

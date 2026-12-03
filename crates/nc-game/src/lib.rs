@@ -8,7 +8,8 @@
 //! 2. versão local em `{player_dir}/version.json`;
 //! 3. `latest.version > local.version` → download de `{base}/player/{path}`
 //!    (tarball Linux ~1.5 GB, streaming com progress) → extração → version.json;
-//! 4. launch: spawn de `{player_dir}/NineChronicles` (LINUX_GAME_PATH do TS).
+//! 4. launch: spawn de `{player_dir}/NineChronicles` (Linux), `NineChronicles.exe`
+//!    (Windows) ou `NineChronicles.app/Contents/MacOS/NineChronicles` (macOS).
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -87,20 +88,44 @@ impl LatestManifest {
             .iter()
             .find(|f| f.os.eq_ignore_ascii_case("linux"))
     }
+
+    pub fn current_os_file(&self) -> Option<&LatestFile> {
+        let target_os = if cfg!(target_os = "windows") {
+            "windows"
+        } else if cfg!(target_os = "macos") {
+            "macos"
+        } else {
+            "linux"
+        };
+        self.files
+            .iter()
+            .find(|f| f.os.eq_ignore_ascii_case(target_os))
+    }
 }
 
-/// Diretório do player: `~/.config/nc-launcher-rs/player/{netenv}`
+/// Diretório do player: `config_dir/nc-launcher-rs/player/{netenv}`
 /// (paridade do `playerPath = userData/player/{netenv}` do TS).
 pub fn player_dir(channel: Channel) -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(&home)
-        .join(".config/nc-launcher-rs/player")
+    nc_core::config::config_dir()
+        .join("nc-launcher-rs")
+        .join("player")
         .join(channel.netenv())
 }
 
-/// Binário do jogo no Linux (`LINUX_GAME_PATH` do TS).
+/// Binário do jogo por plataforma (`LINUX_GAME_PATH` / `WIN_GAME_PATH` / `MAC_GAME_PATH` do TS).
 pub fn game_binary(channel: Channel) -> PathBuf {
-    player_dir(channel).join("NineChronicles")
+    #[cfg(target_os = "windows")]
+    {
+        player_dir(channel).join("NineChronicles.exe")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        player_dir(channel).join("NineChronicles.app/Contents/MacOS/NineChronicles")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        player_dir(channel).join("NineChronicles")
+    }
 }
 
 fn http() -> reqwest::Client {
@@ -170,8 +195,8 @@ pub async fn update_player(
 ) -> Result<u64> {
     let manifest = fetch_latest(channel, base_url).await?;
     let file = manifest
-        .linux_file()
-        .ok_or_else(|| anyhow!("latest.json não tem arquivo para Linux"))?;
+        .current_os_file()
+        .ok_or_else(|| anyhow!("latest.json não tem arquivo para este sistema operacional"))?;
 
     // paridade com checkForUpdateWorker.js: o baseUrl recebido já inclui o
     // netenv (publishedStorageBaseUrl = {base}/{netenv}); a URL final é
@@ -265,10 +290,49 @@ fn extract_and_version(channel: Channel, tarball_path: &std::path::Path, manifes
     let player_dir = player_dir(channel);
     std::fs::create_dir_all(&player_dir)?;
     eprintln!("[player] extraindo {} → {}", tarball_path.display(), player_dir.display());
-    extract_tar_gz(tarball_path, &player_dir)?;
+    let is_zip = tarball_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("zip"))
+        .unwrap_or(false);
+    if is_zip {
+        extract_zip(tarball_path, &player_dir)?;
+    } else {
+        extract_tar_gz(tarball_path, &player_dir)?;
+    }
     write_local_version(channel, manifest.version)?;
     let _ = std::fs::remove_file(tarball_path);
     Ok(manifest.version)
+}
+
+/// Extração zip com proteção contra path traversal (Windows / macOS).
+fn extract_zip(archive_path: &std::path::Path, dest: &std::path::Path) -> Result<()> {
+    let file = std::fs::File::open(archive_path)
+        .with_context(|| format!("abrir {}", archive_path.display()))?;
+    let mut archive = zip::ZipArchive::new(file).context("zip inválido")?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).context("entrada do zip")?;
+        let Some(rel_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            bail!("zip com caminho suspeito: {}", entry.name());
+        };
+        let out_path = dest.join(&rel_path);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out_path)?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut out_file = std::fs::File::create(&out_path)
+                .with_context(|| format!("criar {}", out_path.display()))?;
+            std::io::copy(&mut entry, &mut out_file)?;
+            #[cfg(unix)]
+            if let Some(mode) = entry.unix_mode() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(mode));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Extração tar.gz com whitelist de caminhos (sem path traversal).
@@ -502,6 +566,58 @@ mod tests {
         assert_eq!(Channel::from_str("PREVIEW").unwrap(), Channel::Preview);
         assert!(Channel::from_str("nope").is_err());
         assert_eq!(Channel::Main.netenv(), "main");
+    }
+
+    #[test]
+    fn current_os_file_matches_platform() {
+        let manifest: LatestManifest = serde_json::from_str(
+            r#"{"version":1,"files":[
+                {"path":"1/Windows.zip","os":"Windows","size":1},
+                {"path":"1/macOS.tar.gz","os":"macOS","size":1},
+                {"path":"1/Linux.tar.gz","os":"Linux","size":1}
+            ]}"#,
+        )
+        .unwrap();
+        let file = manifest.current_os_file().expect("arquivo do SO atual");
+        if cfg!(target_os = "windows") {
+            assert_eq!(file.os, "Windows");
+            assert!(file.path.ends_with(".zip"));
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(file.os, "macOS");
+            assert!(file.path.ends_with(".tar.gz"));
+        } else {
+            assert_eq!(file.os, "Linux");
+            assert!(file.path.ends_with(".tar.gz"));
+        }
+    }
+
+    #[test]
+    fn extract_zip_keeps_layout_and_rejects_traversal() {
+        use std::io::Write as _;
+        let tmp = std::env::temp_dir().join(format!("ncl-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let zip_path = tmp.join("player.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file("NineChronicles.exe", opts).unwrap();
+            zw.write_all(b"exe").unwrap();
+            zw.start_file("NineChronicles_Data/app.info", opts).unwrap();
+            zw.write_all(b"data").unwrap();
+            zw.start_file("../escape.txt", opts).unwrap();
+            zw.write_all(b"evil").unwrap();
+            zw.finish().unwrap();
+        }
+        let dest = tmp.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(extract_zip(&zip_path, &dest).is_err());
+        assert!(dest.join("NineChronicles.exe").is_file());
+        assert!(dest.join("NineChronicles_Data/app.info").is_file());
+        assert!(!tmp.join("escape.txt").exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// O manifest REAL do canal main (leitura, sem download do tarball).

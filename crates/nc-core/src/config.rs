@@ -1,7 +1,8 @@
 //! Configuração do launcher — análogo ao "Open config file" do launcher
 //! original (`src/config.ts`): um JSON simples persistido em
-//! `~/.config/nc-launcher-rs/config.json` com o nó selecionado e os nós
-//! customizados do usuário (ex.: o headless local).
+//! `{config_dir}/nc-launcher-rs/config.json` (Linux `~/.config`, Windows
+//! `%APPDATA%`, macOS `~/Library/Application Support`) com o nó selecionado e
+//! os nós customizados do usuário (ex.: o headless local).
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -42,12 +43,17 @@ pub struct LauncherConfig {
     pub theme: Option<String>,
 }
 
+/// Base de configuração do SO: `~/.config` (Linux), `%APPDATA%` (Windows),
+/// `~/Library/Application Support` (macOS).
+pub fn config_dir() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        PathBuf::from(home).join(".config")
+    })
+}
+
 pub fn config_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(&home)
-        .join(".config")
-        .join(CONFIG_DIR)
-        .join("config.json")
+    config_dir().join(CONFIG_DIR).join("config.json")
 }
 
 pub fn load() -> LauncherConfig {
@@ -101,12 +107,16 @@ pub fn add_custom_node(name: &str, endpoint: &str, chain_id: i32) -> Result<Node
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn roundtrip_select_and_custom() {
-        // usa um HOME temporário para não tocar na config real
-        let original_home = std::env::var("HOME").unwrap_or_default();
+        // isola a config num diretório temporário: dirs::config_dir() usa
+        // XDG_CONFIG_HOME (e HOME como fallback) no Unix
+        let original_home = std::env::var("HOME").ok();
+        let original_xdg = std::env::var("XDG_CONFIG_HOME").ok();
         let tmp = std::env::temp_dir().join(format!("ncl-test-{}", std::process::id()));
         std::env::set_var("HOME", &tmp);
+        std::env::set_var("XDG_CONFIG_HOME", &tmp);
         std::fs::create_dir_all(&tmp).unwrap();
 
         assert!(load().selected_endpoint.is_none());
@@ -127,6 +137,13 @@ mod tests {
         assert_eq!(load().custom_nodes.len(), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);
-        std::env::set_var("HOME", original_home);
+        match original_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+        match original_xdg {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
     }
 }

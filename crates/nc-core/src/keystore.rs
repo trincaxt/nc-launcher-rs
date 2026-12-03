@@ -16,8 +16,7 @@ type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
 
 /// Diretório de keystore padrão do ecossistema (`getKeyStorePath` do TS).
 pub fn keystore_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(&home).join(".config/planetarium/keystore")
+    crate::config::config_dir().join("planetarium").join("keystore")
 }
 
 /// Valida se uma string é um UUID v4/hex canônico `8-4-4-4-12`.

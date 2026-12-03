@@ -440,11 +440,11 @@ async fn game_launch(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<serde_json::Value, String> {
-    // já rodando? (kill 0 verifica sem matar)
+    // já rodando? (checa o PID sem matar)
     {
         let guard = state.game_pid.lock().unwrap();
         if let Some(pid) = guard.as_ref() {
-            if unsafe { libc::kill(*pid as i32, 0) == 0 } {
+            if is_pid_running(*pid) {
                 return Ok(json!({ "alreadyRunning": true }));
             }
         }
@@ -497,14 +497,58 @@ async fn game_launch(
     Ok(json!({ "pid": pid }))
 }
 
-/// `game stop` — encerra o processo do jogo (SIGTERM).
+/// `game stop` — encerra o processo do jogo (SIGTERM no Unix, TerminateProcess no Windows).
+#[cfg(unix)]
+fn kill_pid(pid: u32) {
+    unsafe {
+        libc::kill(pid as i32, libc::SIGTERM);
+    }
+}
+
+#[cfg(windows)]
+fn kill_pid(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !handle.is_null() {
+            TerminateProcess(handle, 1);
+            CloseHandle(handle);
+        }
+    }
+}
+
+/// Processo vivo? (Unix: `kill(pid, 0)`, incluindo EPERM; Windows: GetExitCodeProcess).
+#[cfg(unix)]
+fn is_pid_running(pid: u32) -> bool {
+    let rc = unsafe { libc::kill(pid as i32, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn is_pid_running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    const STILL_ACTIVE: u32 = 259;
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        ok != 0 && code == STILL_ACTIVE
+    }
+}
+
 #[tauri::command]
 fn game_stop(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let mut guard = state.game_pid.lock().unwrap();
     if let Some(pid) = guard.take() {
-        unsafe {
-            libc::kill(pid as i32, libc::SIGTERM);
-        }
+        kill_pid(pid);
         let _ = app.emit("game://exited", json!({ "pid": pid }));
         return Ok(json!({ "stopped": true, "pid": pid }));
     }
@@ -517,7 +561,7 @@ fn game_running(state: State<'_, AppState>) -> Result<serde_json::Value, String>
     let guard = state.game_pid.lock().unwrap();
     let running = guard
         .as_ref()
-        .map(|pid| unsafe { libc::kill(*pid as i32, 0) == 0 })
+        .map(|pid| is_pid_running(*pid))
         .unwrap_or(false);
     Ok(json!({ "running": running }))
 }
@@ -567,24 +611,27 @@ fn save_settings(
 #[tauri::command]
 fn open_path(kind: String) -> Result<serde_json::Value, String> {
     use std::process::Command;
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    let target = match kind.as_str() {
-        "logs" => {
-            let dir = std::path::PathBuf::from(&home).join(".config/nc-launcher-rs/logs");
-            let _ = std::fs::create_dir_all(&dir);
-            dir
-        }
-        "keystore" => std::path::PathBuf::from(&home).join(".config/planetarium/keystore"),
-        "config" => core_config::config_path(),
+    let (target, is_dir) = match kind.as_str() {
+        "logs" => (core_config::config_dir().join("nc-launcher-rs").join("logs"), true),
+        "keystore" => (keystore::keystore_dir(), true),
+        "config" => (core_config::config_path(), false),
         other => return Err(format!("caminho desconhecido: {other}")),
     };
-    if !target.exists() {
+    if is_dir {
+        std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    } else if !target.exists() {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
         std::fs::write(&target, "").map_err(|e| e.to_string())?;
     }
-    Command::new("xdg-open")
-        .arg(&target)
-        .spawn()
-        .map_err(|e| format!("xdg-open falhou: {e}"))?;
+    #[cfg(target_os = "windows")]
+    let open_res = Command::new("explorer").arg(&target).spawn();
+    #[cfg(target_os = "macos")]
+    let open_res = Command::new("open").arg(&target).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let open_res = Command::new("xdg-open").arg(&target).spawn();
+    open_res.map_err(|e| format!("falha ao abrir caminho: {e}"))?;
     Ok(json!({ "opened": target.display().to_string() }))
 }
 
@@ -639,8 +686,7 @@ fn export_keystore_qr(address: String) -> Result<String, String> {
 }
 
 pub fn append_log(line: &str) {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    let dir = std::path::PathBuf::from(&home).join(".config/nc-launcher-rs/logs");
+    let dir = core_config::config_dir().join("nc-launcher-rs").join("logs");
     let _ = std::fs::create_dir_all(&dir);
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
