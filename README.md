@@ -1,63 +1,79 @@
 # nc-launcher-rs
 
-**Nine Chronicles community launcher in Rust** — port do [planetarium/9c-launcher](https://github.com/planetarium/9c-launcher) para Rust e Tauri 2.
+[![CI](https://github.com/trincaxt/nc-launcher-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/trincaxt/nc-launcher-rs/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-> **Licença e atribuição:** este projeto é um trabalho derivado de
-> `planetarium/9c-launcher` (GPL-3.0) e é distribuído sob **GPL-3.0**
-> (veja [LICENSE](LICENSE) e [NOTICE](NOTICE)).
-> *Nine Chronicles* e *Planetarium* são marcas e ativos de propriedade da
-> Planetarium Labs. Este é um projeto comunitário independente, sem
-> afiliação oficial com a Planetarium Labs.
+**A lightweight community launcher for Nine Chronicles in Rust & Tauri 2** — port of [planetarium/9c-launcher](https://github.com/planetarium/9c-launcher) from TypeScript/Electron to Rust/Tauri.
 
-**Objetivo:** oferecer uma alternativa leve em Rust/Tauri 2 (WebKitGTK no Linux),
-com menor consumo de memória e fundação criptográfica auditável (`k256` / RustCrypto),
-mantendo compatibilidade com o keystore e os nós do ecossistema Nine Chronicles.
+> **License & Attribution:** This project is a derivative work of
+> `planetarium/9c-launcher` (GPL-3.0) and is distributed under **GNU GPL v3.0**
+> (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+> *Nine Chronicles* and *Planetarium* are trademarks and assets of Planetarium Labs.
+> `nc-launcher-rs` is an independent community project with no official affiliation with Planetarium Labs.
 
-## Como compilar e rodar
+---
+
+## English Overview
+
+`nc-launcher-rs` provides a native Rust backend (`k256` / RustCrypto) paired with a Tauri 2 desktop shell (WebKitGTK on Linux), keeping full compatibility with Nine Chronicles Web3 v3 keystores and headless GraphQL nodes.
+
+### Features
+- **Keystore & Signing (`nc-core`):** Web3 Secret Storage v3 (`create`, `import`, `unlock`, `list`), `secp256k1` signing, EIP-55 addresses, memory wiping (`zeroize` / `wipe_bytes`), and Key Export via encrypted QR Code (SVG).
+- **Wallet & Bridge (`nc-wallet`):** NCG balance, `transferAsset` with confirmation polling, interplanetary bridge routing, WNCG swap + bridge fee estimation, and Mead Pledge (`get_pledge_status` / `approve_pledge`).
+- **Player Manager (`nc-game`):** APV manifest check, streaming download with partial tarball resume, native extraction, and single-instance launch/stop.
+- **Desktop App (`app/`) & CLI (`cli/`):** Official-aligned UI + switchable Community theme, node selector with automatic failover, system tray, and scriptable CLI.
+
+### Platform Support
+- **Linux (x86_64):** Supported today (`.AppImage`, `.deb`, and native CLI).
+- **Windows / macOS:** Planned — `nc-core` and `nc-wallet` are pure Rust, while `nc-game` (player `.zip` / `.exe` / `.app`) and `app/src-tauri` process/folder helpers currently target Linux (`Linux.tar.gz`, `libc::kill`, `xdg-open`).
+
+### Build & Run (Linux)
 
 ```bash
-# Pacotes desktop (AppImage / .deb)
+# Desktop bundles (.AppImage / .deb)
 cd app && npx @tauri-apps/cli build
 # → target/release/bundle/appimage/nc-launcher-rs_0.1.0_amd64.AppImage
 # → target/release/bundle/deb/nc-launcher-rs_0.1.0_amd64.deb
 
 # CLI
-cargo build --release
-./target/release/nc-launcher nodes list     # lista nós e status de saúde
+cargo build --release -p nc-launcher
+./target/release/nc-launcher nodes list
 ./target/release/nc-launcher nodes use <endpoint>
-./target/release/nc-launcher game check     # compara versão remota e local
-./target/release/nc-launcher game update    # baixa e extrai o player
+./target/release/nc-launcher game check
+./target/release/nc-launcher game update
 ./target/release/nc-launcher game launch
-CC_LAUNCHER_PASSWORD=... ./target/release/nc-launcher send 0x… 1.00
+
+# Prefer piped stdin for passwords (avoids shell history & /proc/<pid>/environ)
+printf '%s\n' "$PASS" | ./target/release/nc-launcher send 0x… 1.00
 ```
 
-## Arquitetura
+### Architecture
 
 ```
 crates/
-├── nc-core/     # keystore Web3 v3 (create/import/unlock), signer secp256k1,
-│                #   address (keccak/EIP-55, paridade Libplanet 5.x), cliente
-│                #   GraphQL, seleção de nós (planets manifest) e stage de TX
-├── nc-wallet/   # goldBalance (NCG), transferAsset via actionTxQuery e tx status
-├── nc-game/     # gerenciador do player (APV manifest, canais, download/launch)
-app/             # interface desktop em Tauri 2
-cli/             # nc-launcher CLI (keys, send, tip, launch)
+├── nc-core/     # Web3 v3 keystore, secp256k1 signer, EIP-55 address, Bencodex, GraphQL, node manifest
+├── nc-wallet/   # NCG balance, transferAsset, interplanetary bridge, WNCG swap fee, Mead Pledge
+├── nc-game/     # Player APV manifest, streaming download/resume, extraction, launch
+app/             # Tauri 2 desktop UI (restricted CSP, Key Export QR, theme switcher, tray)
+cli/             # nc-launcher CLI
 ```
 
-O launcher opera de forma **nó-first**, consultando diretamente o endpoint
-GraphQL do nó selecionado com failover automático entre nós do mesmo planeta.
+### Security & Documentation
+- Security policy & vulnerability reporting: [SECURITY.md](SECURITY.md)
+- Contributing & local checks: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Release history: [CHANGELOG.md](CHANGELOG.md)
 
-## Roadmap
+---
 
-| Fase | Escopo |
-|---|---|
-| **P0** | Keystore Web3 v3 + wallet NCG (balance/send) + node selector + CLI |
-| **P1** | Game manager (APV/canais/download/launch) + desktop app Tauri 2 |
-| **P2** | Pledges, bridge fee e fluxo WNCG (contratos Ethereum) |
-| **P3** | CI e empacotamento de releases |
+## Resumo em Português
 
-## Status
+**Launcher comunitário para Nine Chronicles em Rust e Tauri 2** — alternativa leve com criptografia auditável (`k256` / RustCrypto), compatível com os keystores Web3 v3 e nós GraphQL do ecossistema Nine Chronicles.
 
-- **P0 ✅** — `nc-core` (Bencodex, signer, keystore create/import/unlock, GraphQL, manifest), `nc-wallet` (`transferAsset` + confirmação) e CLI validados E2E contra nó headless.
-- **P1 ✅** — `nc-game` (download com streaming de progresso, reuso de tarball parcial e launch do binário `NineChronicles`) e `app/` Tauri 2 (Login, Lobby, Send NCG interplanetário + Swap WNCG, Key Export via QR Code, Settings com seletor de nós, idioma, tray e update manual, além de CSP restrita e `zeroize` na chave em memória).
-- **P2 ✅** — Cálculo de bridge fee (`swap_fee` / `ncg_to_wncg`), transferência interplanetária via bridge agent, `swap_to_wncg` + `swap_estimate` na UI, e Mead Pledge (`get_pledge_status` / `approve_pledge` via `stateQuery.pledge` + `actionTxQuery.approvePledge`).
+### Status do Roadmap
+
+| Fase | Escopo | Status |
+|---|---|---|
+| **P0** | Keystore Web3 v3 + wallet NCG (`balance`/`send`) + node selector + CLI | ✅ Concluído |
+| **P1** | Game manager (`nc-game`) + app desktop Tauri 2 (Login, Lobby, QR Code, Temas, Tray) | ✅ Concluído |
+| **P2** | Mead Pledge (`approvePledge`), bridge fee, roteamento interplanetário e `swap_to_wncg` | ✅ Concluído |
+| **P3** | CI/CD (GitHub Actions), `SECURITY.md`, releases Linux com SHA-256 e suporte Windows/macOS | 🚧 CI/Releases prontos; Windows/macOS em andamento |

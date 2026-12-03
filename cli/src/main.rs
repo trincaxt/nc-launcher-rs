@@ -10,17 +10,17 @@ use k256::ecdsa::SigningKey;
 const USAGE: &str = "\
 nc-launcher — Nine Chronicles launcher em Rust (port GPL-3.0 de planetarium/9c-launcher)
 
-  keys create --pass-env                  cria chave (Web3 Secret Storage, pbkdf2 c=10240)
+  keys create                             cria chave (Web3 Secret Storage, pbkdf2 c=10240)
   keys import <arquivo.json>              importa keystore v3 (valida schema como o TS)
   keys list                               lista chaves
-  keys unlock <address> --pass-env        desbloqueia e mostra address/public key
+  keys unlock <address>                   desbloqueia e mostra address/public key
   tip [--endpoint U | --planet N]         bloco atual do nó
   balance <address> [--endpoint|--planet] balance NCG
-  send <recipient> <amount> [memo] --pass-env [--dry-run]
+  send <recipient> <amount> [memo] [--dry-run]
                                           transfere NCG (GASTA DE VERDADE sem --dry-run)
   confirm <txId> [--timeout SEG]          acompanha o resultado de uma TX
 
- Senha nunca vai por argumento: CC_LAUNCHER_PASSWORD.
+ Senha via stdin (ex: printf '%s\\n' ... | nc-launcher ...) ou NC_LAUNCHER_PASSWORD (nunca por argumento).
  Sem --endpoint/--planet: manifest oficial (planets.nine-chronicles.com).
 ";
 
@@ -92,9 +92,21 @@ async fn resolve_endpoint(opts: &std::collections::HashMap<String, String>) -> R
 }
 
 fn password(opts: &std::collections::HashMap<String, String>) -> Result<String> {
+    use std::io::{BufRead, IsTerminal};
     let _ = opts;
-    std::env::var("CC_LAUNCHER_PASSWORD")
-        .map_err(|_| anyhow!("defina CC_LAUNCHER_PASSWORD (a senha não vai por argumento)"))
+    if !std::io::stdin().is_terminal() {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]).to_string();
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+    }
+    std::env::var("NC_LAUNCHER_PASSWORD")
+        .or_else(|_| std::env::var("CC_LAUNCHER_PASSWORD"))
+        .map_err(|_| {
+            anyhow!("envie a senha via stdin (pipe) ou defina NC_LAUNCHER_PASSWORD (nunca passe por argumento)")
+        })
 }
 
 async fn dispatch(args: &[String]) -> Result<i32> {

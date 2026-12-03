@@ -110,20 +110,20 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
 
         assert!(load().selected_endpoint.is_none());
-        let entry = add_custom_node("local (meu headless)", "http://localhost:23061/graphql", -1).unwrap();
+        let entry = add_custom_node("custom rpc", "https://custom-rpc.example.org/graphql", -1).unwrap();
         assert!(entry.custom);
-        select_node("http://localhost:23061/graphql").unwrap();
+        select_node("https://custom-rpc.example.org/graphql").unwrap();
 
         let loaded = load();
         assert_eq!(
             loaded.selected_endpoint.as_deref(),
-            Some("http://localhost:23061/graphql")
+            Some("https://custom-rpc.example.org/graphql")
         );
         assert_eq!(loaded.custom_nodes.len(), 1);
-        assert_eq!(loaded.custom_nodes[0].name, "local (meu headless)");
+        assert_eq!(loaded.custom_nodes[0].name, "custom rpc");
 
         // dedupe por endpoint
-        add_custom_node("outro nome", "http://localhost:23061/graphql", -1).unwrap();
+        add_custom_node("outro nome", "https://custom-rpc.example.org/graphql", -1).unwrap();
         assert_eq!(load().custom_nodes.len(), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);

@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux Packages (AppImage, .deb, CLI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend CLI dependencies
+        working-directory: app
+        run: npm ci --ignore-scripts || npm install @tauri-apps/cli
+
+      - name: Build CLI release binary
+        run: cargo build --release -p nc-launcher
+
+      - name: Build Tauri bundles
+        working-directory: app
+        run: npx @tauri-apps/cli build
+
+      - name: Collect artifacts & generate SHA-256 checksums
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp target/release/nc-launcher release-assets/nc-launcher-linux-x86_64
+          cp target/release/bundle/appimage/*.AppImage release-assets/
+          cp target/release/bundle/deb/*.deb release-assets/
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

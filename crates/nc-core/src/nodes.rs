@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn host_extraction() {
         assert_eq!(host_of("https://odin-rpc-1.nine-chronicles.com/graphql"), "odin-rpc-1.nine-chronicles.com");
-        assert_eq!(host_of("http://localhost:23061/graphql"), "localhost:23061");
+        assert_eq!(host_of("http://rpc.example.org:23061/graphql"), "rpc.example.org:23061");
     }
 
     #[test]

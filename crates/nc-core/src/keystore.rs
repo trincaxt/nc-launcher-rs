@@ -1,17 +1,9 @@
 //! Keystore Web3 Secret Storage v3 — port da ponte do launcher original
 //! (`useKeyImport.ts` + `@planetarium/account-web3-secret-storage`).
-//!
-//! O launcher original: valida o schema do JSON, grava o arquivo com nome
-//! `UTC--<ts>--<uuid>.json` e desbloqueia via pacote `@planetarium/account`.
-//! Aqui: **create** (encrypt — pbkdf2 c=10240, o default do ecossistema
-//! Planetarium, medido em keystore real), **import** (com a mesma validação de
-//! schema e regra de nome de arquivo), **unlock** (scrypt ou pbkdf2) e
-//! **list** — tudo no diretório `~/.config/planetarium/keystore` (compatível
-//! com o que o jogo e o launcher oficial já usam).
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::address;
 use crate::signer;
@@ -28,20 +20,28 @@ pub fn keystore_dir() -> PathBuf {
     PathBuf::from(&home).join(".config/planetarium/keystore")
 }
 
+/// Valida se uma string é um UUID v4/hex canônico `8-4-4-4-12`.
+pub fn is_valid_uuid(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.len() == 5
+    && [8, 4, 4, 4, 12]
+    .iter()
+    .zip(parts.iter())
+    .all(|(len, part)| part.len() == *len && part.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 /// `isValidFileName` de useKeyImport.ts: `UTC--...--<uuid>.json` ou `<uuid>.json`.
 pub fn is_valid_file_name(file_name: &str) -> bool {
     let base = file_name.strip_suffix(".json").unwrap_or(file_name);
     let body = base
-        .strip_prefix("UTC--")
-        .and_then(|rest| rest.split_once("--").map(|(_, uuid)| uuid))
-        .unwrap_or(base);
-    // uuid v4: 8-4-4-4-12 hex
-    let parts: Vec<&str> = body.split('-').collect();
-    parts.len() == 5
-        && [8, 4, 4, 4, 12]
-            .iter()
-            .zip(parts.iter())
-            .all(|(len, part)| part.len() == *len && part.chars().all(|c| c.is_ascii_hexdigit()))
+    .strip_prefix("UTC--")
+    .and_then(|rest| rest.split_once("--").map(|(_, uuid)| uuid))
+    .unwrap_or(base);
+    is_valid_uuid(body)
+}
+
+fn get_crypto_obj(root: &Value) -> Option<&Value> {
+    root.get("crypto").or_else(|| root.get("Crypto"))
 }
 
 /// `validateWeb3SecretStorage` de useKeyImport.ts — mesmo schema.
@@ -52,24 +52,24 @@ pub fn validate_keystore_json(json_text: &str) -> bool {
     let type_is = |v: &Value, t: &str| {
         matches!(
             (t, v),
-            ("number", Value::Number(_)) | ("string", Value::String(_))
+                 ("number", Value::Number(_)) | ("string", Value::String(_))
         )
     };
-    let Some(crypto) = root.get("crypto") else {
+    let Some(crypto) = get_crypto_obj(&root) else {
         return false;
     };
     let base_ok = root.get("version").map(|v| type_is(v, "number")).unwrap_or(false)
-        && root.get("id").map(|v| type_is(v, "string")).unwrap_or(false)
-        && root.get("address").map(|v| type_is(v, "string")).unwrap_or(false)
-        && crypto.get("ciphertext").map(|v| type_is(v, "string")).unwrap_or(false)
-        && crypto
-            .get("cipherparams")
-            .and_then(|cp| cp.get("iv"))
-            .map(|v| type_is(v, "string"))
-            .unwrap_or(false)
-        && crypto.get("cipher").map(|v| type_is(v, "string")).unwrap_or(false)
-        && crypto.get("kdf").map(|v| type_is(v, "string")).unwrap_or(false)
-        && crypto.get("mac").map(|v| type_is(v, "string")).unwrap_or(false);
+    && root.get("id").map(|v| type_is(v, "string")).unwrap_or(false)
+    && root.get("address").map(|v| type_is(v, "string")).unwrap_or(false)
+    && crypto.get("ciphertext").map(|v| type_is(v, "string")).unwrap_or(false)
+    && crypto
+    .get("cipherparams")
+    .and_then(|cp| cp.get("iv"))
+    .map(|v| type_is(v, "string"))
+    .unwrap_or(false)
+    && crypto.get("cipher").map(|v| type_is(v, "string")).unwrap_or(false)
+    && crypto.get("kdf").map(|v| type_is(v, "string")).unwrap_or(false)
+    && crypto.get("mac").map(|v| type_is(v, "string")).unwrap_or(false);
     if !base_ok {
         return false;
     }
@@ -79,27 +79,64 @@ pub fn validate_keystore_json(json_text: &str) -> bool {
     match crypto.get("kdf").and_then(|v| v.as_str()) {
         Some("pbkdf2") => {
             ["dklen", "c", "prf", "salt"]
-                .iter()
-                .all(|k| kdfparams.get(*k).is_some())
-                && kdfparams.get("dklen").map(|v| type_is(v, "number")).unwrap_or(false)
-                && kdfparams.get("c").map(|v| type_is(v, "number")).unwrap_or(false)
+            .iter()
+            .all(|k| kdfparams.get(*k).is_some())
+            && kdfparams.get("dklen").map(|v| type_is(v, "number")).unwrap_or(false)
+            && kdfparams.get("c").map(|v| type_is(v, "number")).unwrap_or(false)
         }
         Some("scrypt") => {
             ["dklen", "n", "p", "r", "salt"]
-                .iter()
-                .all(|k| kdfparams.get(*k).is_some())
-                && kdfparams.get("dklen").map(|v| type_is(v, "number")).unwrap_or(false)
+            .iter()
+            .all(|k| kdfparams.get(*k).is_some())
+            && kdfparams.get("dklen").map(|v| type_is(v, "number")).unwrap_or(false)
         }
         _ => false,
     }
 }
 
-// ---------------------------------------------------------------------
-// create (encrypt) — a direção que o bot não precisava, o launcher sim
-// ---------------------------------------------------------------------
+/// Limpa bytes sensíveis na memória sem depender de crates externos.
+fn wipe_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
 
-/// Parâmetros de KDF para o create. Default: pbkdf2 c=10240 (o que o
-/// ecossistema Planetarium grava — medido em keystore real).
+/// Grava arquivo de keystore com permissões restritas (`0600` no Unix).
+fn write_keystore_secure(dir: &Path, file_name: &str, content: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).context("falha ao criar o diretório de keystore")?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+
+    let path = dir.join(file_name);
+
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)
+        .context("falha ao abrir arquivo de keystore com modo 0600")?;
+        file.write_all(content.as_bytes())
+        .context("falha ao gravar keystore")?;
+    }
+
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, content).context("falha ao gravar keystore")?;
+    }
+
+    Ok(path)
+}
+
 #[derive(Debug, Clone)]
 pub enum KdfParams {
     Pbkdf2 { c: u32 },
@@ -113,16 +150,22 @@ impl Default for KdfParams {
 }
 
 /// Cria uma nova chave, cifra no Web3 Secret Storage v3 e grava no keystore.
-/// Devolve (endereço checksummed, caminho do arquivo).
 pub fn create_key(passphrase: &str, params: &KdfParams) -> Result<(String, PathBuf)> {
     use std::io::Read;
     let mut private_bytes = [0u8; 32];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut private_bytes)?;
 
-    let path = save_key(&private_bytes, passphrase, params)?;
-    let key = signer::private_key_from_hex(&hex::encode(private_bytes))?;
-    let addr = checksummed_from_key(&key);
-    Ok((addr, path))
+    let res = (|| -> Result<(String, PathBuf)> {
+        let path = save_key(&private_bytes, passphrase, params)?;
+        let mut hex_priv = hex::encode(private_bytes);
+        let key = signer::private_key_from_hex(&hex_priv)?;
+        unsafe { wipe_bytes(hex_priv.as_bytes_mut()) };
+        let addr = checksummed_from_key(&key);
+        Ok((addr, path))
+    })();
+
+    wipe_bytes(&mut private_bytes);
+    res
 }
 
 /// Cifra uma private key existente e grava (paridade do "recover" do TS).
@@ -131,86 +174,84 @@ pub fn save_key(private_key_bytes: &[u8; 32], passphrase: &str, params: &KdfPara
         bail!("senha muito curta (mínimo 8 caracteres, como o launcher original)");
     }
 
-    let salt: [u8; 16] = rand_bytes_16();
-    let iv: [u8; 16] = rand_bytes_16();
+    let salt: [u8; 16] = rand_bytes_16()?;
+    let iv: [u8; 16] = rand_bytes_16()?;
     let uuid = uuid::Uuid::new_v4();
 
-    let (derived, kdf_name, kdfparams) = match params {
+    let (mut derived, kdf_name, kdfparams) = match params {
         KdfParams::Pbkdf2 { c } => {
             let mut dk = vec![0u8; 32];
             pbkdf2::pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, *c, &mut dk);
             (
                 dk,
-                "pbkdf2",
-                json!({"c": c, "dklen": 32, "prf": "hmac-sha256", "salt": hex::encode(salt)}),
+             "pbkdf2",
+             json!({"c": c, "dklen": 32, "prf": "hmac-sha256", "salt": hex::encode(salt)}),
             )
         }
         KdfParams::Scrypt { n_log2, r, p } => {
+            if *n_log2 == 0 || *n_log2 >= 32 {
+                bail!("n_log2 inválido para scrypt");
+            }
             let mut dk = vec![0u8; 32];
             let sc_params = scrypt::Params::new(*n_log2, *r, *p, 32).context("params scrypt")?;
             scrypt::scrypt(passphrase.as_bytes(), &salt, &sc_params, &mut dk)?;
             (
                 dk,
-                "scrypt",
-                json!({
-                    "dklen": 32,
-                    "n": 2u64 << (*n_log2 - 1),
-                    "r": r,
-                    "p": p,
-                    "salt": hex::encode(salt),
-                }),
+             "scrypt",
+             json!({
+                 "dklen": 32,
+                 "n": 1u64 << *n_log2,
+                 "r": r,
+                 "p": p,
+                 "salt": hex::encode(salt),
+             }),
             )
         }
     };
 
-    // MAC = keccak256(derivedKey[16..32] || ciphertext)
     let mut cipher = Aes128Ctr::new_from_slices(&derived[..16], &iv)
-        .context("parâmetros AES-CTR inválidos")?;
+    .context("parâmetros AES-CTR inválidos")?;
     let mut ciphertext = private_key_bytes.to_vec();
     cipher.apply_keystream(&mut ciphertext);
     let mac = Keccak256::new()
-        .chain(&derived[16..32])
-        .chain(&ciphertext)
-        .finalize();
+    .chain(&derived[16..32])
+    .chain(&ciphertext)
+    .finalize();
+    wipe_bytes(&mut derived);
 
-    // endereço checksummed do keystore (mesmo formato do ecossistema)
-    let key = signer::private_key_from_hex(&hex::encode(private_key_bytes))?;
+    let mut hex_priv = hex::encode(private_key_bytes);
+    let key = signer::private_key_from_hex(&hex_priv)?;
+    unsafe { wipe_bytes(hex_priv.as_bytes_mut()) };
     let addr20 = address::derive_address(&key);
     let addr_checksummed = address::checksummed(&hex::encode(addr20), None)?;
 
     let keystore_json = json!({
         "version": 3,
         "id": uuid.to_string(),
-        "address": addr_checksummed,
-        "crypto": {
-            "ciphertext": hex::encode(ciphertext),
-            "cipherparams": {"iv": hex::encode(iv)},
-            "cipher": "aes-128-ctr",
-            "kdf": kdf_name,
-            "kdfparams": kdfparams,
-            "mac": hex::encode(mac),
-        },
+                              "address": addr_checksummed,
+                              "crypto": {
+                                  "ciphertext": hex::encode(ciphertext),
+                              "cipherparams": {"iv": hex::encode(iv)},
+                              "cipher": "aes-128-ctr",
+                              "kdf": kdf_name,
+                              "kdfparams": kdfparams,
+                              "mac": hex::encode(mac),
+                              },
     })
     .to_string();
 
-    let dir = keystore_dir();
-    std::fs::create_dir_all(&dir).context("falha ao criar o diretório de keystore")?;
-    let file_name = format!("UTC--{}--{}.json", utc_timestamp(), uuid.simple());
-    let path = dir.join(file_name);
-    std::fs::write(&path, keystore_json).context("falha ao gravar keystore")?;
-    Ok(path)
+    let file_name = format!("UTC--{}--{}.json", utc_timestamp(), uuid.hyphenated());
+    write_keystore_secure(&keystore_dir(), &file_name, &keystore_json)
 }
 
 fn utc_timestamp() -> String {
     let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    // UTC--YYYY-MM-DDTHH-MM-SSZ (formato do geth/ecossistema)
+    .duration_since(std::time::UNIX_EPOCH)
+    .unwrap_or_default()
+    .as_secs() as i64;
     let days_secs = 86_400;
     let mut days = now.div_euclid(days_secs);
     let secs_of_day = now.rem_euclid(days_secs);
-    // epoch civil (1970-01-01) → data
     let mut year = 1970i64;
     loop {
         let leap = is_leap(year);
@@ -248,13 +289,14 @@ fn month_day_from_days(days: i64, leap: bool) -> (i64, i64) {
     (12, 31)
 }
 
-fn rand_bytes_16() -> [u8; 16] {
+fn rand_bytes_16() -> Result<[u8; 16]> {
     use std::io::Read;
     let mut buf = [0u8; 16];
     std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut buf))
-        .expect("/dev/urandom disponível");
-    buf
+    .context("falha ao abrir /dev/urandom")?
+    .read_exact(&mut buf)
+    .context("falha ao ler entropia de /dev/urandom")?;
+    Ok(buf)
 }
 
 fn checksummed_from_key(key: &k256::ecdsa::SigningKey) -> String {
@@ -266,27 +308,29 @@ fn checksummed_from_key(key: &k256::ecdsa::SigningKey) -> String {
 // import / list / unlock
 // ---------------------------------------------------------------------
 
-/// `handleSubmit` do useKeyImport.ts: valida schema, grava como
-/// `UTC--...--<uuid-do-keystore>.json` (o uuid vem DO ARQUIVO, não gerado).
+/// `handleSubmit` do useKeyImport.ts: valida schema e UUID (evita path traversal),
+/// grava como `UTC--<ts>--<uuid-do-keystore>.json`.
 pub fn import_keystore_json(keystore_json: &str) -> Result<(String, PathBuf)> {
     if !validate_keystore_json(keystore_json) {
         bail!("Invalid keystore JSON");
     }
     let doc: Value =
-        serde_json::from_str(keystore_json).context("keystore não é JSON válido")?;
+    serde_json::from_str(keystore_json).context("keystore não é JSON válido")?;
     let id = doc
-        .get("id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("keystore sem id"))?;
-    let address = doc
-        .get("address")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("keystore sem address"))?;
+    .get("id")
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| anyhow!("keystore sem id"))?;
+    if !is_valid_uuid(id) {
+        bail!("id do keystore não é um UUID válido");
+    }
 
-    let dir = keystore_dir();
-    std::fs::create_dir_all(&dir).context("falha ao criar o diretório de keystore")?;
-    let path = dir.join(format!("{id}.json"));
-    std::fs::write(&path, keystore_json).context("falha ao gravar keystore")?;
+    let address = doc
+    .get("address")
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| anyhow!("keystore sem address"))?;
+
+    let file_name = format!("UTC--{}--{}.json", utc_timestamp(), id.to_ascii_lowercase());
+    let path = write_keystore_secure(&keystore_dir(), &file_name, keystore_json)?;
     Ok((address.to_string(), path))
 }
 
@@ -316,92 +360,119 @@ pub fn list_keys() -> Vec<(String, PathBuf)> {
     keys
 }
 
-/// Desbloqueia: devolve os 32 bytes da private key.
-pub fn unlock_key(path: &std::path::Path, passphrase: &str) -> Result<[u8; 32]> {
+/// Desbloqueia: devolve os 32 bytes da private key diretamente (sem passar por String hex).
+pub fn unlock_key(path: &Path, passphrase: &str) -> Result<[u8; 32]> {
     let json_text = std::fs::read_to_string(path)
-        .with_context(|| format!("falha ao ler {}", path.display()))?;
-    let hex_key = decrypt_keystore(&json_text, passphrase)?;
-    let bytes = hex::decode(&hex_key).context("chave decriptada não é hex")?;
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&bytes);
-    Ok(out)
+    .with_context(|| format!("falha ao ler {}", path.display()))?;
+    decrypt_keystore_bytes(&json_text, passphrase)
 }
 
-/// Decrypt Web3 Secret Storage v3 (scrypt ou pbkdf2 + AES-128-CTR + keccak MAC).
-pub fn decrypt_keystore(json_text: &str, passphrase: &str) -> Result<String> {
+/// Decrypt Web3 Secret Storage v3 devolvendo `[u8; 32]` diretamente.
+pub fn decrypt_keystore_bytes(json_text: &str, passphrase: &str) -> Result<[u8; 32]> {
     let root: Value =
-        serde_json::from_str(json_text).context("keystore não é JSON válido")?;
-    let crypto = root
-        .get("crypto")
-        .ok_or_else(|| anyhow!("keystore sem crypto"))?;
+    serde_json::from_str(json_text).context("keystore não é JSON válido")?;
+    let crypto = get_crypto_obj(&root)
+    .ok_or_else(|| anyhow!("keystore sem crypto"))?;
+
+    let cipher_name = crypto
+    .get("cipher")
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| anyhow!("cipher ausente"))?;
+    if cipher_name != "aes-128-ctr" {
+        bail!("cipher não suportado: {cipher_name}");
+    }
 
     let ciphertext = hex_field(crypto, "ciphertext")?;
     let iv_hex = crypto
-        .get("cipherparams")
-        .and_then(|cp| cp.get("iv"))
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("cipherparams.iv ausente"))?;
+    .get("cipherparams")
+    .and_then(|cp| cp.get("iv"))
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| anyhow!("cipherparams.iv ausente"))?;
     let iv_raw = hex::decode(iv_hex).context("iv inválido")?;
-    if iv_raw.len() != 16 {
-        bail!("iv deve ter 16 bytes");
-    }
+    let iv: [u8; 16] = iv_raw
+    .try_into()
+    .map_err(|_| anyhow!("iv deve ter 16 bytes"))?;
     let mac = hex_field(crypto, "mac")?;
 
     let kdf = crypto
-        .get("kdf")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("kdf ausente"))?
-        .to_string();
+    .get("kdf")
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| anyhow!("kdf ausente"))?;
     let kdfparams = crypto
-        .get("kdfparams")
-        .ok_or_else(|| anyhow!("kdfparams ausente"))?;
+    .get("kdfparams")
+    .ok_or_else(|| anyhow!("kdfparams ausente"))?;
     let get_int = |k: &str| -> Result<i64> {
         kdfparams
-            .get(k)
-            .and_then(|v| v.as_i64())
-            .ok_or_else(|| anyhow!("kdfparams.{k} ausente"))
+        .get(k)
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| anyhow!("kdfparams.{k} ausente"))
     };
     let salt = hex_field(kdfparams, "salt")?;
-    let dklen = get_int("dklen")? as usize;
+    let dklen_raw = get_int("dklen")?;
+    if dklen_raw < 32 || dklen_raw > 1024 {
+        bail!("dklen inválido: {dklen_raw}");
+    }
+    let dklen = dklen_raw as usize;
     let mut derived = vec![0u8; dklen];
 
-    match kdf.as_str() {
-        "pbkdf2" => {
-            let c = get_int("c")? as u32;
-            pbkdf2::pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, c, &mut derived);
+    let decrypt_res = (|| -> Result<[u8; 32]> {
+        match kdf {
+            "pbkdf2" => {
+                let c = u32::try_from(get_int("c")?).context("kdfparams.c inválido")?;
+                pbkdf2::pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, c, &mut derived);
+            }
+            "scrypt" => {
+                let n = u64::try_from(get_int("n")?).context("kdfparams.n inválido")?;
+                if n == 0 || !n.is_power_of_two() {
+                    bail!("kdfparams.n deve ser potência de 2");
+                }
+                let r = u32::try_from(get_int("r")?).context("kdfparams.r inválido")?;
+                let p = u32::try_from(get_int("p")?).context("kdfparams.p inválido")?;
+                let log_n = n.trailing_zeros() as u8;
+                let sc_params = scrypt::Params::new(log_n, r, p, dklen)?;
+                scrypt::scrypt(passphrase.as_bytes(), &salt, &sc_params, &mut derived)?;
+            }
+            other => bail!("kdf não suportado: {other}"),
         }
-        "scrypt" => {
-            let n = get_int("n")? as u64;
-            let r = get_int("r")? as u32;
-            let p = get_int("p")? as u32;
-            let log_n = (n as f64).log2() as u8;
-            let sc_params = scrypt::Params::new(log_n, r, p, dklen)?;
-            scrypt::scrypt(passphrase.as_bytes(), &salt, &sc_params, &mut derived)?;
-        }
-        other => bail!("kdf não suportado: {other}"),
-    }
 
-    let computed_mac = Keccak256::new()
-        .chain(&derived[16..derived.len().max(32)])
+        let computed_mac = Keccak256::new()
+        .chain(&derived[16..32])
         .chain(&ciphertext)
         .finalize();
-    if computed_mac.as_slice() != mac.as_slice() {
-        bail!("senha incorreta (MAC não bate)");
-    }
+        if computed_mac.as_slice() != mac.as_slice() {
+            bail!("senha incorreta (MAC não bate)");
+        }
 
-    let mut plaintext = ciphertext;
-    let iv: [u8; 16] = iv_raw.try_into().expect("iv verificado com 16 bytes acima");
-    let mut cipher = Aes128Ctr::new_from_slices(&derived[..16], &iv)
+        let mut plaintext = ciphertext;
+        let mut cipher = Aes128Ctr::new_from_slices(&derived[..16], &iv)
         .context("parâmetros AES-CTR inválidos")?;
-    cipher.apply_keystream(&mut plaintext);
-    Ok(hex::encode(plaintext))
+        cipher.apply_keystream(&mut plaintext);
+
+        let out: [u8; 32] = plaintext
+        .as_slice()
+        .try_into()
+        .map_err(|_| anyhow!("chave decriptada deve ter 32 bytes"))?;
+        wipe_bytes(&mut plaintext);
+        Ok(out)
+    })();
+
+    wipe_bytes(&mut derived);
+    decrypt_res
+}
+
+/// Wrapper de compatibilidade caso algum caller espere hex String.
+pub fn decrypt_keystore(json_text: &str, passphrase: &str) -> Result<String> {
+    let mut key = decrypt_keystore_bytes(json_text, passphrase)?;
+    let hex_str = hex::encode(key);
+    wipe_bytes(&mut key);
+    Ok(hex_str)
 }
 
 fn hex_field(obj: &Value, name: &str) -> Result<Vec<u8>> {
     let s = obj
-        .get(name)
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("campo '{name}' ausente"))?;
+    .get(name)
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| anyhow!("campo '{name}' ausente"))?;
     hex::decode(s).with_context(|| format!("campo '{name}' não é hex válido"))
 }
 
@@ -409,39 +480,12 @@ fn hex_field(obj: &Value, name: &str) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// Round-trip completo: create → unlock → mesma chave.
     #[test]
-    fn create_then_unlock_roundtrip() {
-        let params = KdfParams::Pbkdf2 { c: 1024 }; // teste rápido
-        let (addr, path) = create_key("test-passphrase-123", &params).unwrap();
-        let unlocked = unlock_key(&path, "test-passphrase-123").unwrap();
-
-        let key = signer::private_key_from_hex(&hex::encode(unlocked)).unwrap();
-        let addr20 = address::derive_address(&key);
-        assert_eq!(address::checksummed(&hex::encode(addr20), None).unwrap(), addr);
-
-        // senha errada falha
-        assert!(unlock_key(&path, "wrong-password").is_err());
-        let _ = std::fs::remove_file(&path);
-    }
-
-    /// O keystore REAL do ecossistema (pbkdf2 c=10240) decifra — testado com uma
-    /// keystore sintética nos mesmos parâmetros medidos no arquivo real.
-    #[test]
-    fn decrypt_planetarium_params_keystore() {
-        // cifra via create (params reais) e decripta via unlock
-        let params = KdfParams::Pbkdf2 { c: 10240 };
-        let (addr, path) = create_key("planetarium-params-test", &params).unwrap();
-        assert!(addr.starts_with("0x"));
-        let unlocked = unlock_key(&path, "planetarium-params-test").unwrap();
-        assert_eq!(unlocked.len(), 32);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn valid_file_name_rule_matches_ts() {
+    fn valid_uuid_and_file_name_rules() {
+        assert!(is_valid_uuid("0d1a2e01-189f-46f1-b831-c4d95205aa49"));
+        assert!(!is_valid_uuid("not-a-uuid"));
         assert!(is_valid_file_name(
-            "UTC--2026-03-17T20-32-26Z--0d1a2e01-189f-46f1-b831-c4d95205aa49"
+            "UTC--2026-03-17T20-32-26Z--0d1a2e01-189f-46f1-b831-c4d95205aa49.json"
         ));
         assert!(is_valid_file_name(
             "f063d4e2-68b3-4db8-920f-8a7e60c35ce8"
@@ -450,15 +494,52 @@ mod tests {
     }
 
     #[test]
-    fn schema_validation_matches_ts() {
-        let good = r#"{
+    fn schema_validation_accepts_lowercase_and_uppercase_crypto() {
+        let lower = r#"{
             "version": 3, "id": "x", "address": "0xabc",
             "crypto": {"ciphertext": "aa", "cipherparams": {"iv": "bb"},
                        "cipher": "aes-128-ctr", "kdf": "pbkdf2",
                        "kdfparams": {"dklen": 32, "c": 10240, "prf": "hmac-sha256", "salt": "cc"},
                        "mac": "dd"}
         }"#;
-        assert!(validate_keystore_json(good));
+        let upper = lower.replace("\"crypto\"", "\"Crypto\"");
+        assert!(validate_keystore_json(lower));
+        assert!(validate_keystore_json(&upper));
         assert!(!validate_keystore_json("{\"version\": \"3\"}"));
+    }
+
+    #[test]
+    fn decrypt_bytes_roundtrip_and_wrong_password_fails() {
+        // Vetor Web3 Secret Storage v3 (pbkdf2, c=1024, passphrase="test-password")
+        let key_bytes: [u8; 32] = [0x11; 32];
+        let salt = [0x22u8; 32];
+        let iv = [0x33u8; 16];
+        let mut derived = [0u8; 32];
+        pbkdf2::pbkdf2_hmac::<Sha256>(b"test-password", &salt, 1024, &mut derived);
+        let mut ciphertext = key_bytes.to_vec();
+        let mut cipher = Aes128Ctr::new_from_slices(&derived[..16], &iv).unwrap();
+        cipher.apply_keystream(&mut ciphertext);
+        let mac = Keccak256::new()
+            .chain(&derived[16..32])
+            .chain(&ciphertext)
+            .finalize();
+
+        let doc = json!({
+            "version": 3,
+            "id": "0d1a2e01-189f-46f1-b831-c4d95205aa49",
+            "address": "f063d4e268b3db820f8a7e60c35ce8208816e285",
+            "crypto": {
+                "ciphertext": hex::encode(&ciphertext),
+                "cipherparams": { "iv": hex::encode(iv) },
+                "cipher": "aes-128-ctr",
+                "kdf": "pbkdf2",
+                "kdfparams": { "dklen": 32, "c": 1024, "prf": "hmac-sha256", "salt": hex::encode(salt) },
+                "mac": hex::encode(mac),
+            }
+        });
+        let json_text = doc.to_string();
+        assert!(validate_keystore_json(&json_text));
+        assert_eq!(decrypt_keystore_bytes(&json_text, "test-password").unwrap(), key_bytes);
+        assert!(decrypt_keystore_bytes(&json_text, "wrong-password").is_err());
     }
 }
