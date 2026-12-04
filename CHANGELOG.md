@@ -18,6 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Game `Stop` -> `Start` button state reset and window dimensions (`1300x768`).
 - `export_keystore_qr` address matching normalized without `0x` prefix.
 
+## [0.1.5] - 2026-12-03
+
+### Fixed
+- Auth panes use `.active` (login/import/create hidden by default), so "Input your private key" no longer appears on the login screen.
+
 ## [0.1.4] - 2026-12-03
 
 ### Added

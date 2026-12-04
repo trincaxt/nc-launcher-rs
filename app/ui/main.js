@@ -174,7 +174,7 @@ let pendingKeystoreJson = null;
 function showAuthPane(id) {
   for (const pane of ["login-form", "import-view", "create-view", "create-result"]) {
     const el = $(pane);
-    if (el) el.style.display = pane === id ? "flex" : "none";
+    if (el) el.classList.toggle("active", pane === id);
   }
   set("login-error", "");
   set("login-ok", "");

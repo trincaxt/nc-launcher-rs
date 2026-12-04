@@ -136,7 +136,8 @@
     }
     .statusline b { color: var(--fg); }
     .error { color: var(--error); font-size: 12px; margin-top: 10px; min-height: 16px; }
-    .auth-pane { display: flex; flex-direction: column; height: 100%; }
+    .auth-pane { display: none; flex-direction: column; height: 100%; }
+    .auth-pane.active { display: flex; }
     .auth-sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
     .dropzone {
       border: 2px dashed var(--border);
@@ -401,7 +402,7 @@
 
   <!-- TELA DE LOGIN -->
   <div id="login-view">
-    <div id="login-form" class="auth-pane">
+    <div id="login-form" class="auth-pane active">
       <img class="login-logo" src="resources/nine-chronicles-logo.png" alt="Nine Chronicles" />
       <h1>Login</h1>
       <label>Planet</label>
@@ -423,7 +424,7 @@
       </div>
     </div>
 
-    <div id="import-view" class="auth-pane" style="display:none">
+    <div id="import-view" class="auth-pane">
       <h1>Input your private key</h1>
       <p class="auth-sub">Enter your private key to reset your password.</p>
       <div class="dropzone" id="dropzone">
@@ -446,7 +447,7 @@
       <div class="error" id="import-error"></div>
     </div>
 
-    <div id="create-view" class="auth-pane" style="display:none">
+    <div id="create-view" class="auth-pane">
       <h1>Create a new key</h1>
       <p class="auth-sub">Set a password to encrypt your new key.</p>
       <label>New Password</label>
@@ -461,7 +462,7 @@
       <div class="error" id="create-error"></div>
     </div>
 
-    <div id="create-result" class="auth-pane" style="display:none">
+    <div id="create-result" class="auth-pane">
       <h1>Key created</h1>
       <p class="auth-sub">Anote a private key agora. Ela não será exibida novamente.</p>
       <label>Address</label>
