@@ -161,6 +161,180 @@ async function loadKeys() {
   }
 }
 
+function selectKeyAddress(address) {
+  const clean = (s) => String(s).replace(/^0x/i, "").toLowerCase();
+  const select = $("key-select");
+  const opt = [...select.options].find((o) => clean(o.value) === clean(address));
+  if (opt) select.value = opt.value;
+}
+
+// ---------------------------------------------------------------- import / create
+let pendingKeystoreJson = null;
+
+function showAuthPane(id) {
+  for (const pane of ["login-form", "import-view", "create-view", "create-result"]) {
+    const el = $(pane);
+    if (el) el.style.display = pane === id ? "flex" : "none";
+  }
+  set("login-error", "");
+  set("login-ok", "");
+  set("import-error", "");
+  set("create-error", "");
+}
+
+function clearImportFields() {
+  pendingKeystoreJson = null;
+  $("import-private-key").value = "";
+  $("import-password").value = "";
+  $("import-password2").value = "";
+  set("file-status", "");
+  $("import-password-label").textContent = "New Password";
+  $("import-password").placeholder = "New Password";
+}
+
+function clearCreateFields() {
+  $("create-password").value = "";
+  $("create-password2").value = "";
+}
+
+$("link-forgot").onclick = () => showAuthPane("import-view");
+$("link-create-login").onclick = () => showAuthPane("create-view");
+$("link-create").onclick = () => showAuthPane("create-view");
+$("link-import").onclick = () => showAuthPane("import-view");
+$("btn-import-prev").onclick = () => {
+  clearImportFields();
+  showAuthPane("login-form");
+};
+$("btn-create-prev").onclick = () => {
+  clearCreateFields();
+  showAuthPane("login-form");
+};
+
+const dropzone = $("dropzone");
+const fileInput = $("file-input");
+dropzone.onclick = (e) => {
+  if (e.target !== fileInput) fileInput.click();
+};
+dropzone.ondragover = (e) => {
+  e.preventDefault();
+  dropzone.classList.add("drag");
+};
+dropzone.ondragleave = () => dropzone.classList.remove("drag");
+dropzone.ondrop = async (e) => {
+  e.preventDefault();
+  dropzone.classList.remove("drag");
+  const file = e.dataTransfer.files?.[0];
+  if (file) await loadKeystoreFile(file);
+};
+fileInput.onchange = async () => {
+  const file = fileInput.files?.[0];
+  if (file) await loadKeystoreFile(file);
+  fileInput.value = "";
+};
+
+async function loadKeystoreFile(file) {
+  set("import-error", "");
+  try {
+    const text = await file.text();
+    const doc = JSON.parse(text);
+    pendingKeystoreJson = text;
+    $("import-private-key").value = "";
+    $("import-password-label").textContent = "Keystore Password";
+    $("import-password").placeholder = "Keystore Password";
+    const addr = doc.address ? ` — ${doc.address}` : "";
+    set("file-status", `keystore carregado: ${file.name}${addr}`);
+  } catch {
+    pendingKeystoreJson = null;
+    set("file-status", "");
+    set("import-error", "arquivo não é um JSON válido");
+  }
+}
+
+$("import-private-key").addEventListener("input", () => {
+  if ($("import-private-key").value.trim()) {
+    pendingKeystoreJson = null;
+    set("file-status", "");
+    $("import-password-label").textContent = "New Password";
+    $("import-password").placeholder = "New Password";
+  }
+});
+
+$("btn-import-next").onclick = async () => {
+  const btn = $("btn-import-next");
+  btn.disabled = true;
+  set("import-error", "");
+  try {
+    const password = $("import-password").value;
+    const password2 = $("import-password2").value;
+    if (password.length < 8) throw new Error("senha muito curta (mínimo 8 caracteres)");
+    if (password !== password2) throw new Error("as senhas não conferem");
+
+    let r;
+    if (pendingKeystoreJson) {
+      r = await invoke("import_keystore", { jsonContent: pendingKeystoreJson, password });
+    } else {
+      const privateKey = $("import-private-key").value.trim();
+      if (!privateKey) throw new Error("informe a private key ou selecione o arquivo do keystore");
+      r = await invoke("import_private_key", { privateKey, password });
+    }
+
+    clearImportFields();
+    await loadKeys();
+    selectKeyAddress(r.address);
+    showAuthPane("login-form");
+    set("login-ok", "Chave importada — faça login.", "error");
+    $("password").focus();
+  } catch (e) {
+    set("import-error", String(e));
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+$("btn-create-next").onclick = async () => {
+  const btn = $("btn-create-next");
+  btn.disabled = true;
+  set("create-error", "");
+  try {
+    const password = $("create-password").value;
+    const password2 = $("create-password2").value;
+    if (password.length < 8) throw new Error("senha muito curta (mínimo 8 caracteres)");
+    if (password !== password2) throw new Error("as senhas não conferem");
+
+    const r = await invoke("create_account", { password });
+    clearCreateFields();
+    $("created-address").value = r.address;
+    $("created-private-key").value = r.privateKey;
+    await loadKeys();
+    selectKeyAddress(r.address);
+    showAuthPane("create-result");
+  } catch (e) {
+    set("create-error", String(e));
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+$("btn-copy-private").onclick = async () => {
+  const key = $("created-private-key").value;
+  if (!key) return;
+  try {
+    await navigator.clipboard.writeText(key);
+    set("btn-copy-private", "Copiado ✓");
+  } catch {
+    set("btn-copy-private", "Falha ao copiar");
+  }
+  setTimeout(() => set("btn-copy-private", "Copy private key"), 1500);
+};
+
+$("btn-create-done").onclick = () => {
+  $("created-private-key").value = "";
+  $("created-address").value = "";
+  showAuthPane("login-form");
+  set("login-ok", "Chave criada — faça login.", "error");
+  $("password").focus();
+};
+
 $("btn-login").onclick = async () => {
   $("btn-login").disabled = true;
   set("login-error", "");

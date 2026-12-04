@@ -18,7 +18,7 @@
 `nc-launcher-rs` provides a native Rust backend (`k256` / RustCrypto) paired with a Tauri 2 desktop shell (WebKitGTK on Linux), keeping full compatibility with Nine Chronicles Web3 v3 keystores and headless GraphQL nodes.
 
 ### Features
-- **Keystore & Signing (`nc-core`):** Web3 Secret Storage v3 (`create`, `import`, `unlock`, `list`), `secp256k1` signing, EIP-55 addresses, memory wiping (`zeroize` / `wipe_bytes`), and Key Export via encrypted QR Code (SVG).
+- **Keystore & Signing (`nc-core`):** Web3 Secret Storage v3 (`create`, `import` from private key or keystore JSON, `unlock`, `list`), `secp256k1` signing, EIP-55 addresses, memory wiping (`zeroize` / `wipe_bytes`), and Key Export via encrypted QR Code (SVG).
 - **Wallet & Bridge (`nc-wallet`):** NCG balance, `transferAsset` with confirmation polling, interplanetary bridge routing, WNCG swap + bridge fee estimation, and Mead Pledge (`get_pledge_status` / `approve_pledge`).
 - **Player Manager (`nc-game`):** APV manifest check, streaming download with partial tarball resume, native extraction, and single-instance launch/stop.
 - **Desktop App (`app/`) & CLI (`cli/`):** Official-aligned UI + switchable Community theme, node selector with automatic failover, system tray, and scriptable CLI.
@@ -33,8 +33,8 @@
 ```bash
 # Desktop bundles (.AppImage / .deb)
 cd app && npx @tauri-apps/cli build
-# → target/release/bundle/appimage/nc-launcher-rs_0.1.3_amd64.AppImage
-# → target/release/bundle/deb/nc-launcher-rs_0.1.3_amd64.deb
+# → target/release/bundle/appimage/nc-launcher-rs_0.1.4_amd64.AppImage
+# → target/release/bundle/deb/nc-launcher-rs_0.1.4_amd64.deb
 
 # CLI
 cargo build --release -p nc-launcher

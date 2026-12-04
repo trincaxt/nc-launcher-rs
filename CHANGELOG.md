@@ -18,6 +18,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Game `Stop` -> `Start` button state reset and window dimensions (`1300x768`).
 - `export_keystore_qr` address matching normalized without `0x` prefix.
 
+## [0.1.4] - 2026-12-03
+
+### Added
+- **Create a new key:** password + one-time private key display, saved to the platform keystore.
+- **Import a key:** private key hex or encrypted keystore JSON/QR, with password/KDF validation before writing.
+
+### Fixed
+- Login password wrapped in `Zeroizing`; `NcgAmount` doc corrected to 10^-2.
+
 ## [0.1.3] - 2026-12-03
 
 ### Fixed

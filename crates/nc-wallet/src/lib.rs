@@ -16,7 +16,7 @@ use nc_core::{address, graphql::GraphQLClient, signer, tx};
 pub const NCG_DECIMALS: u32 = 2;
 const NCG_SCALE: u128 = 100;
 
-/// Valor NCG em unidades atômicas (10^-18), sem f64.
+/// Valor NCG em unidades atômicas (10^-2), sem f64.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NcgAmount(u128);
 

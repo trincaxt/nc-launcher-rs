@@ -192,17 +192,27 @@ impl Default for KdfParams {
 
 /// Cria uma nova chave, cifra no Web3 Secret Storage v3 e grava no keystore.
 pub fn create_key(passphrase: &str, params: &KdfParams) -> Result<(String, PathBuf)> {
+    let (addr, path, mut hex_priv) = create_key_with_private(passphrase, params)?;
+    unsafe { wipe_bytes(hex_priv.as_bytes_mut()) };
+    Ok((addr, path))
+}
+
+/// Igual a `create_key`, mas devolve a private key em hex para exibição única
+/// na UI. O chamador DEVE limpar a string depois de usar.
+pub fn create_key_with_private(
+    passphrase: &str,
+    params: &KdfParams,
+) -> Result<(String, PathBuf, String)> {
     let mut private_bytes = [0u8; 32];
     getrandom::fill(&mut private_bytes)
         .map_err(|e| anyhow!("falha ao obter entropia do SO: {e}"))?;
 
-    let res = (|| -> Result<(String, PathBuf)> {
+    let res = (|| -> Result<(String, PathBuf, String)> {
         let path = save_key(&private_bytes, passphrase, params)?;
-        let mut hex_priv = hex::encode(private_bytes);
+        let hex_priv = hex::encode(private_bytes);
         let key = signer::private_key_from_hex(&hex_priv)?;
-        unsafe { wipe_bytes(hex_priv.as_bytes_mut()) };
         let addr = checksummed_from_key(&key);
-        Ok((addr, path))
+        Ok((addr, path, hex_priv))
     })();
 
     wipe_bytes(&mut private_bytes);

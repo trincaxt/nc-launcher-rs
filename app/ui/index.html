@@ -136,6 +136,36 @@
     }
     .statusline b { color: var(--fg); }
     .error { color: var(--error); font-size: 12px; margin-top: 10px; min-height: 16px; }
+    .auth-pane { display: flex; flex-direction: column; height: 100%; }
+    .auth-sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 26px 18px;
+      text-align: center;
+      color: var(--muted);
+      cursor: pointer;
+      transition: border-color .15s, color .15s;
+    }
+    .dropzone:hover, .dropzone.drag { border-color: var(--accent2); color: var(--fg); }
+    .drop-icon { font-size: 26px; margin-bottom: 8px; }
+    .link { color: var(--accent2); text-decoration: underline; }
+    .file-status { font-size: 12px; color: var(--accent); margin-top: 8px; min-height: 16px; }
+    .auth-row { display: flex; gap: 12px; margin-top: 20px; }
+    .btn-auth {
+      flex: 1;
+      background: #3a3f52;
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 13px;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      cursor: pointer;
+    }
+    .btn-auth:hover { background: #4a5068; }
+    .btn-auth:disabled { opacity: .5; cursor: default; }
 
     /* Engrenagem no canto inferior direito (usada na tela de Login) */
     .gear {
@@ -371,22 +401,76 @@
 
   <!-- TELA DE LOGIN -->
   <div id="login-view">
-    <img class="login-logo" src="resources/nine-chronicles-logo.png" alt="Nine Chronicles" />
-    <h1>Login</h1>
-    <label>Planet</label>
-    <div class="field"><select id="planet-select"></select></div>
-    <label>Address</label>
-    <div class="field"><select id="key-select"></select></div>
-    <label>Password</label>
-    <div class="field"><input type="password" id="password" placeholder="Password" /></div>
-    <button class="btn-login" id="btn-login">LOGIN</button>
-    <div class="forgot">Forgot password?</div>
-    <div class="error" id="login-error"></div>
+    <div id="login-form" class="auth-pane">
+      <img class="login-logo" src="resources/nine-chronicles-logo.png" alt="Nine Chronicles" />
+      <h1>Login</h1>
+      <label>Planet</label>
+      <div class="field"><select id="planet-select"></select></div>
+      <label>Address</label>
+      <div class="field"><select id="key-select"></select></div>
+      <label>Password</label>
+      <div class="field"><input type="password" id="password" placeholder="Password" /></div>
+      <button class="btn-login" id="btn-login">LOGIN</button>
+      <div class="forgot" id="link-forgot">Forgot password?</div>
+      <div class="forgot" id="link-create-login">Got no keys?</div>
+      <div class="error" id="login-error"></div>
+      <div class="error" id="login-ok" style="color:var(--accent)"></div>
 
-    <div class="statusline">
-      node: <b id="st-node">…</b><br/>
-      tip: <b id="st-tip">…</b><br/>
-      version: <b id="st-version">…</b>
+      <div class="statusline">
+        node: <b id="st-node">…</b><br/>
+        tip: <b id="st-tip">…</b><br/>
+        version: <b id="st-version">…</b>
+      </div>
+    </div>
+
+    <div id="import-view" class="auth-pane" style="display:none">
+      <h1>Input your private key</h1>
+      <p class="auth-sub">Enter your private key to reset your password.</p>
+      <div class="dropzone" id="dropzone">
+        <div class="drop-icon">☁</div>
+        <div>Drag and drop the QR key file, or <span class="link">Browse</span></div>
+        <input type="file" id="file-input" accept=".json,application/json" style="display:none" />
+      </div>
+      <div class="file-status" id="file-status"></div>
+      <label>Private Key</label>
+      <input type="password" id="import-private-key" placeholder="Private Key" autocomplete="off" />
+      <label id="import-password-label">New Password</label>
+      <input type="password" id="import-password" placeholder="New Password" autocomplete="new-password" />
+      <label>Confirm Password</label>
+      <input type="password" id="import-password2" placeholder="Confirm Password" autocomplete="new-password" />
+      <div class="auth-row">
+        <button class="btn-auth" id="btn-import-prev">Prev</button>
+        <button class="btn-auth" id="btn-import-next">Next</button>
+      </div>
+      <div class="forgot" id="link-create">Got no keys?</div>
+      <div class="error" id="import-error"></div>
+    </div>
+
+    <div id="create-view" class="auth-pane" style="display:none">
+      <h1>Create a new key</h1>
+      <p class="auth-sub">Set a password to encrypt your new key.</p>
+      <label>New Password</label>
+      <input type="password" id="create-password" placeholder="New Password" autocomplete="new-password" />
+      <label>Confirm Password</label>
+      <input type="password" id="create-password2" placeholder="Confirm Password" autocomplete="new-password" />
+      <div class="auth-row">
+        <button class="btn-auth" id="btn-create-prev">Prev</button>
+        <button class="btn-auth" id="btn-create-next">Next</button>
+      </div>
+      <div class="forgot" id="link-import">Already have a key? Import</div>
+      <div class="error" id="create-error"></div>
+    </div>
+
+    <div id="create-result" class="auth-pane" style="display:none">
+      <h1>Key created</h1>
+      <p class="auth-sub">Anote a private key agora. Ela não será exibida novamente.</p>
+      <label>Address</label>
+      <input id="created-address" readonly />
+      <label>Private Key</label>
+      <input id="created-private-key" readonly class="mono" autocomplete="off" />
+      <button class="btn-auth" id="btn-copy-private" style="margin-top:12px">Copy private key</button>
+      <div class="warn2">Quem tiver esta chave controla a carteira. Guarde em local seguro.</div>
+      <button class="btn-purple" id="btn-create-done">Continue to login</button>
     </div>
   </div>
 

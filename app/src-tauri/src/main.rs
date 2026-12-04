@@ -41,6 +41,16 @@ fn session_of(state: &State<'_, AppState>) -> Result<Session, String> {
         .ok_or_else(|| "Not authenticated — desbloqueie uma chave primeiro".to_string())
 }
 
+fn same_key_address(a: &str, b: &str) -> bool {
+    fn clean(s: &str) -> &str {
+        let s = s.trim();
+        s.strip_prefix("0x")
+            .or_else(|| s.strip_prefix("0X"))
+            .unwrap_or(s)
+    }
+    clean(a).eq_ignore_ascii_case(clean(b))
+}
+
 async fn current_client() -> Result<(graphql::GraphQLClient, String), String> {
     let (endpoint, _chain) = nodes::current_endpoint()
         .await
@@ -111,7 +121,8 @@ async fn login(state: State<'_, AppState>, key_address: String, password: String
         .ok_or_else(|| format!("chave não encontrada: {key_address}"))?;
     // KDF é CPU-bound: nunca na thread da UI/runtime async
     let path = path.clone();
-    let bytes = tokio::task::spawn_blocking(move || keystore::unlock_key(&path, &password))
+    let password = zeroize::Zeroizing::new(password);
+    let bytes = tokio::task::spawn_blocking(move || keystore::unlock_key(&path, password.as_str()))
         .await
         .map_err(|e| format!("unlock task falhou: {e}"))?
         .map_err(|e| if e.to_string().contains("MAC") { "senha incorreta".to_string() } else { e.to_string() })?;
@@ -125,6 +136,130 @@ async fn login(state: State<'_, AppState>, key_address: String, password: String
         "address": address::checksummed(&hex::encode(addr20), None).map_err(|e| e.to_string())?,
         "endpoint": endpoint,
     }))
+}
+
+/// Cria uma carteira nova e devolve a private key uma única vez para a UI.
+#[tauri::command]
+async fn create_account(password: String) -> Result<serde_json::Value, String> {
+    let password = zeroize::Zeroizing::new(password);
+    let (address, path, private_key) = tokio::task::spawn_blocking(move || {
+        keystore::create_key_with_private(password.as_str(), &keystore::KdfParams::default())
+    })
+    .await
+    .map_err(|e| format!("create task falhou: {e}"))?
+    .map_err(|e| e.to_string())?;
+    let private_key = zeroize::Zeroizing::new(private_key);
+    Ok(json!({
+        "address": address,
+        "privateKey": private_key.as_str(),
+        "path": path.display().to_string(),
+    }))
+}
+
+/// Importa uma private key hex, cifra com a senha local e grava no keystore.
+#[tauri::command]
+async fn import_private_key(
+    private_key: String,
+    password: String,
+) -> Result<serde_json::Value, String> {
+    let private_key = zeroize::Zeroizing::new(private_key);
+    let password = zeroize::Zeroizing::new(password);
+    let (address, path) = tokio::task::spawn_blocking(
+        move || -> Result<(String, std::path::PathBuf), String> {
+            let raw = private_key.trim();
+            let raw = raw
+                .strip_prefix("0x")
+                .or_else(|| raw.strip_prefix("0X"))
+                .unwrap_or(raw);
+            if raw.len() != 64 || !raw.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("private key deve ter 32 bytes (64 hex)".into());
+            }
+            let mut key_bytes = zeroize::Zeroizing::new([0u8; 32]);
+            hex::decode_to_slice(raw, &mut key_bytes[..])
+                .map_err(|_| "private key hex inválida".to_string())?;
+            let key = SigningKey::from_slice(&key_bytes[..]).map_err(|e| e.to_string())?;
+            let addr20 = address::derive_address(&key);
+            let addr =
+                address::checksummed(&hex::encode(addr20), None).map_err(|e| e.to_string())?;
+            // "Forgot password?" substitui o keystore antigo do mesmo endereço
+            let old_paths: Vec<std::path::PathBuf> = keystore::list_keys()
+                .into_iter()
+                .filter(|(a, _)| same_key_address(a, &addr))
+                .map(|(_, p)| p)
+                .collect();
+            let path = keystore::save_key(
+                &key_bytes,
+                password.as_str(),
+                &keystore::KdfParams::default(),
+            )
+            .map_err(|e| e.to_string())?;
+            for old in old_paths {
+                if old != path {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
+            Ok((addr, path))
+        },
+    )
+    .await
+    .map_err(|e| format!("import task falhou: {e}"))??;
+    Ok(json!({ "address": address, "path": path.display().to_string() }))
+}
+
+/// Importa um keystore Web3 v3 (JSON/QR): valida schema, senha e tetos de KDF
+/// antes de gravar em `keystore_dir()`.
+#[tauri::command]
+async fn import_keystore(
+    json_content: String,
+    password: String,
+) -> Result<serde_json::Value, String> {
+    let json_content = zeroize::Zeroizing::new(json_content);
+    let password = zeroize::Zeroizing::new(password);
+    let (address, path) = tokio::task::spawn_blocking(
+        move || -> Result<(String, std::path::PathBuf), String> {
+            if !keystore::validate_keystore_json(json_content.as_str()) {
+                return Err("arquivo não é um keystore Web3 v3 válido".into());
+            }
+            let key_bytes = zeroize::Zeroizing::new(
+                keystore::decrypt_keystore_bytes(json_content.as_str(), password.as_str())
+                    .map_err(|e| e.to_string())?,
+            );
+            let key = SigningKey::from_slice(&key_bytes[..]).map_err(|e| e.to_string())?;
+            let derived = hex::encode(address::derive_address(&key));
+            let doc: serde_json::Value =
+                serde_json::from_str(json_content.as_str()).map_err(|e| e.to_string())?;
+            let declared = doc
+                .get("address")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let declared = declared
+                .strip_prefix("0x")
+                .or_else(|| declared.strip_prefix("0X"))
+                .unwrap_or(declared);
+            if !declared.eq_ignore_ascii_case(&derived) {
+                return Err("address do keystore não confere com a chave".into());
+            }
+            let addr =
+                address::checksummed(&derived, None).map_err(|e| e.to_string())?;
+            let old_paths: Vec<std::path::PathBuf> = keystore::list_keys()
+                .into_iter()
+                .filter(|(a, _)| same_key_address(a, &addr))
+                .map(|(_, p)| p)
+                .collect();
+            let (_addr, path) = keystore::import_keystore_json(json_content.as_str())
+                .map_err(|e| e.to_string())?;
+            for old in old_paths {
+                if old != path {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
+            Ok((addr, path))
+        },
+    )
+    .await
+    .map_err(|e| format!("import task falhou: {e}"))??;
+    Ok(json!({ "address": address, "path": path.display().to_string() }))
 }
 
 #[tauri::command]
@@ -722,6 +857,9 @@ fn main() {
             select_node,
             list_keys,
             login,
+            create_account,
+            import_private_key,
+            import_keystore,
             logout,
             get_status,
             send_ncg,
