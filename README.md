@@ -58,7 +58,7 @@ The launcher avoids putting the game's private key on the child process command 
 | Custom build with `--private-key-stdin` | 32 raw bytes written to the child's stdin; pipe closed after the write | No |
 | Stock/official client | `--private-key=<hex>` fallback | Yes |
 
-The launcher probes the installed client (`Nekoyume.dll` for Mono, `global-metadata.dat` for IL2CPP) for the flag. If present, the key is written via stdin and kept in `Zeroizing<[u8; 32]>`; if not, the UI shows a warning and the legacy argv path is used.
+The launcher probes the installed client (`Nekoyume.dll` for Mono, `global-metadata.dat` for IL2CPP) for the flag. If present, the key is written via stdin and kept in `Zeroizing<[u8; 32]>`; if not, the UI shows a warning and the legacy argv path is used. The patched client hardens the process and reads stdin at `RuntimeInitializeOnLoadMethod(SubsystemRegistration)`, before scene load, which shortens the window where the key is still in the pipe.
 
 This is **defense in depth, not a guarantee**: it removes the key from `argv`/`/proc/<pid>/cmdline` and, on Linux, `prctl(PR_SET_DUMPABLE, 0)` blocks `/proc/<pid>/{maps,mem,environ}` from other processes of the same UID. Local root, malware running as the same user, or a client build that logs the key can still recover it. The full benefit requires the patched client; the stock client still uses argv.
 
@@ -96,6 +96,6 @@ cli/             # nc-launcher CLI
 
 ### Transporte da private key (0.1.7+)
 
-Com um cliente que aceita `--private-key-stdin`, o launcher escreve 32 bytes crus no stdin do jogo e a chave **não aparece no `argv`**. O launcher detecta o suporte no cliente instalado (`Nekoyume.dll` no Mono, `global-metadata.dat` no IL2CPP). O cliente oficial ainda não tem o flag; nesse caso o launcher cai no `--private-key=<hex>` e avisa na UI.
+Com um cliente que aceita `--private-key-stdin`, o launcher escreve 32 bytes crus no stdin do jogo e a chave **não aparece no `argv`**. O launcher detecta o suporte no cliente instalado (`Nekoyume.dll` no Mono, `global-metadata.dat` no IL2CPP). O cliente oficial ainda não tem o flag; nesse caso o launcher cai no `--private-key=<hex>` e avisa na UI. O cliente patchado chama `prctl(PR_SET_DUMPABLE, 0)` e lê o stdin no `RuntimeInitializeOnLoadMethod(SubsystemRegistration)`, antes do scene load, encurtando a janela em que a chave ainda está no pipe.
 
 É uma camada extra, não uma garantia: no Linux o `prctl(PR_SET_DUMPABLE, 0)` também bloqueia `/proc/<pid>/{maps,mem,environ}` para outros processos do mesmo UID, mas root, malware rodando como o mesmo usuário ou um cliente que logue a chave ainda conseguem obtê-la. O ganho completo depende do cliente patchado; o cliente oficial continua usando argv.
