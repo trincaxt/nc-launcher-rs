@@ -2197,6 +2197,7 @@ dependencies = [
  "anyhow",
  "flate2",
  "hex",
+ "libc",
  "nc-core",
  "reqwest 0.12.28",
  "serde",

@@ -8,7 +8,7 @@
 
 - **Keystore & Signing (`nc-core`):** Pure-Rust cryptography (`k256`, `aes`, `ctr`, `pbkdf2`, `scrypt`, `sha3`) with memory wiping (`zeroize` / `wipe_bytes`) for unlocked key material.
 - **No Plaintext Key Export:** Key Export QR Code encodes only the encrypted Web3 Secret Storage v3 JSON from disk; decrypted private keys are never written to disk, logged, or sent over IPC.
-- **Game launch key transport (0.1.7+):** when the installed client supports `--private-key-stdin`, the launcher writes 32 raw key bytes to the child's stdin and keeps its own copy in `Zeroizing<[u8; 32]>`. The key does not enter the child's `argv`. The patched client calls `prctl(PR_SET_DUMPABLE, 0)` and reads stdin at `SubsystemRegistration` (before scene load), shortening the window where the key is still in the pipe. This depends on the client build; the stock client falls back to `--private-key=<hex>` (see Known Limitations).
+- **Game launch key transport (0.1.7+):** when the installed client supports `--private-key-stdin`, the launcher writes 32 raw key bytes to the child's stdin and keeps its own copy in `Zeroizing<[u8; 32]>`. The key does not enter the child's `argv`. The patched client calls `prctl(PR_SET_DUMPABLE, 0)` and reads stdin at `SubsystemRegistration` (before scene load). On Linux the launcher waits up to 15s for `/proc/<pid>/mem` to become root-owned before writing the key; if the client does not harden, the launcher kills it and aborts the transfer (fail-closed). macOS uses `ptrace(PT_DENY_ATTACH)`. Windows has no equivalent in this build. This depends on the client build; the stock client falls back to `--private-key=<hex>` (see Known Limitations).
 - **Tauri 2 CSP:** Content Security Policy restricts script/resource loading to `'self'` and local bundled assets.
 - **CLI Password Handling:** Passwords are never accepted as command-line arguments; prefer piped `stdin` (`printf '%s\n' ... | nc-launcher ...`) over environment variables.
 
@@ -26,7 +26,11 @@
 - **Linux process hardening:** the launcher calls `prctl(PR_SET_DUMPABLE, 0)`
   at startup, and the patched client does the same. This blocks
   `/proc/<pid>/{maps,mem,environ}` from other processes with the same UID, at
-  the cost of core dumps and debugger attach without root.
+  the cost of core dumps and debugger attach without root. On macOS the patched
+  client calls `ptrace(PT_DENY_ATTACH)`, which may interfere with the crash
+  reporter. **Windows is not hardened:** a same-UID process can still open the
+  game/launcher with `PROCESS_VM_READ`; a DACL deny or protected process needs
+  code signing and hardware validation, so it is not shipped here.
 - **No upstream package hash:** the official `latest.json` publishes only
   `path` and `size` (and repeats the same `size` for all three platforms), with
   no SHA-256. Integrity is therefore limited to HTTPS, exact `Content-Length`,

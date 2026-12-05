@@ -551,6 +551,32 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|window| window == needle)
 }
 
+/// Linux: `PR_SET_DUMPABLE=0` makes `/proc/<pid>/mem` owned by root. Wait for
+/// that transition before writing the key into the child's stdin, so a
+/// same-UID process cannot read the pipe during the startup window.
+/// Returns true immediately when the launcher is root (it can read anything).
+#[cfg(target_os = "linux")]
+async fn wait_non_dumpable(pid: u32, timeout: Duration) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    if unsafe { libc::geteuid() } == 0 {
+        return true;
+    }
+
+    let path = format!("/proc/{pid}/mem");
+    let deadline = tokio::time::Instant::now() + timeout;
+    while tokio::time::Instant::now() < deadline {
+        if std::fs::metadata(&path)
+            .map(|metadata| metadata.uid() == 0)
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    false
+}
+
 /// Host de uma URL gql ("https://odin-rpc-1.nine-chronicles.com/graphql" → host).
 pub fn url_host(url: &str) -> Result<String> {
     let after_scheme = url
@@ -614,17 +640,41 @@ async fn launch_binary(
 
     let mut child = command.spawn().context("falha ao spawnar o jogo")?;
     if let Some(key) = private_key {
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| anyhow!("stdin do jogo indisponível"))?;
-        if let Err(e) = stdin.write_all(key).await {
+        #[cfg(target_os = "linux")]
+        {
+            let pid = child
+                .id()
+                .ok_or_else(|| anyhow!("jogo não devolveu pid"))?;
+            if !wait_non_dumpable(pid, Duration::from_secs(15)).await {
+                let _ = child.kill().await;
+                return Err(anyhow!(
+                    "cliente não entrou em estado non-dumpable em 15s; \
+                     abortando o envio da private key"
+                ));
+            }
+        }
+
+        if let Err(e) = write_private_key(&mut child, key).await {
             let _ = child.kill().await;
-            return Err(anyhow!("falha ao enviar a private key por stdin: {e}"));
+            return Err(e);
         }
     }
 
     Ok(child)
+}
+
+async fn write_private_key(
+    child: &mut tokio::process::Child,
+    key: &[u8],
+) -> Result<()> {
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow!("stdin do jogo indisponível"))?;
+    stdin
+        .write_all(key)
+        .await
+        .context("falha ao enviar a private key por stdin")
 }
 
 #[cfg(test)]
@@ -705,9 +755,52 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn wait_non_dumpable_rejects_dumpable_child() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("2")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(!wait_non_dumpable(pid, Duration::from_millis(200)).await);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn wait_non_dumpable_accepts_hardened_child() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+
+        let mut child = std::process::Command::new("python3")
+            .arg("-c")
+            .arg("import ctypes,time; ctypes.CDLL('libc.so.6').prctl(4,0,0,0,0); time.sleep(2)")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(wait_non_dumpable(pid, Duration::from_secs(2)).await);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
     #[cfg(unix)]
     #[tokio::test]
-    async fn launch_writes_exactly_32_key_bytes_to_stdin() {
+    async fn writes_exactly_32_key_bytes_to_stdin() {
         let dir = std::env::temp_dir().join(format!(
             "nc-game-launch-{}-{:?}",
             std::process::id(),
@@ -715,15 +808,16 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("key.bin");
-        let args = vec![
-            "-c".to_string(),
-            format!("head -c 32 > '{}'", out.display()),
-        ];
         let key = [0x42u8; 32];
 
-        let mut child = launch_binary(Path::new("/bin/sh"), &dir, &args, Some(&key))
-            .await
-            .unwrap();
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(format!("head -c 32 > '{}'", out.display()))
+            .stdin(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+
+        write_private_key(&mut child, &key).await.unwrap();
         assert!(child.wait().await.unwrap().success());
 
         assert_eq!(std::fs::read(&out).unwrap(), key);
