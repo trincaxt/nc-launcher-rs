@@ -21,6 +21,7 @@
 - **Keystore & Signing (`nc-core`):** Web3 Secret Storage v3 (`create`, `import` from private key or keystore JSON, `unlock`, `list`), `secp256k1` signing, EIP-55 addresses, memory wiping (`zeroize` / `wipe_bytes`), and Key Export via encrypted QR Code (SVG).
 - **Wallet & Bridge (`nc-wallet`):** NCG balance, `transferAsset` with confirmation polling, interplanetary bridge routing, WNCG swap + bridge fee estimation, and Mead Pledge (`get_pledge_status` / `approve_pledge`).
 - **Player Manager (`nc-game`):** APV manifest check, streaming download with partial tarball resume, native extraction, and single-instance launch/stop.
+- **Game launch key transport:** `--private-key-stdin` (32 raw bytes over stdin) when the installed client supports it; legacy `--private-key=<hex>` argv fallback with a UI warning otherwise.
 - **Desktop App (`app/`) & CLI (`cli/`):** Official-aligned UI + switchable Community theme, node selector with automatic failover, system tray, and scriptable CLI.
 
 ### Platform Support
@@ -33,8 +34,8 @@
 ```bash
 # Desktop bundles (.AppImage / .deb)
 cd app && npx @tauri-apps/cli build
-# → target/release/bundle/appimage/nc-launcher-rs_0.1.6_amd64.AppImage
-# → target/release/bundle/deb/nc-launcher-rs_0.1.6_amd64.deb
+# → target/release/bundle/appimage/nc-launcher-rs_0.1.7_amd64.AppImage
+# → target/release/bundle/deb/nc-launcher-rs_0.1.7_amd64.deb
 
 # CLI
 cargo build --release -p nc-launcher
@@ -47,6 +48,19 @@ cargo build --release -p nc-launcher
 # Prefer piped stdin for passwords (avoids shell history & /proc/<pid>/environ)
 printf '%s\n' "$PASS" | ./target/release/nc-launcher send 0x… 1.00
 ```
+
+### Private Key Transport (0.1.7+)
+
+The launcher avoids putting the game's private key on the child process command line when the installed client supports `--private-key-stdin`:
+
+| Installed client | Transport | Key in `argv`? |
+|---|---|---|
+| Custom build with `--private-key-stdin` | 32 raw bytes written to the child's stdin; pipe closed after the write | No |
+| Stock/official client | `--private-key=<hex>` fallback | Yes |
+
+The launcher probes the installed client (`Nekoyume.dll` for Mono, `global-metadata.dat` for IL2CPP) for the flag. If present, the key is written via stdin and kept in `Zeroizing<[u8; 32]>`; if not, the UI shows a warning and the legacy argv path is used.
+
+This is **defense in depth, not a guarantee**: it removes the key from `argv`/`/proc/<pid>/cmdline` and, on Linux, `prctl(PR_SET_DUMPABLE, 0)` blocks `/proc/<pid>/{maps,mem,environ}` from other processes of the same UID. Local root, malware running as the same user, or a client build that logs the key can still recover it. The full benefit requires the patched client; the stock client still uses argv.
 
 ### Architecture
 
@@ -79,3 +93,9 @@ cli/             # nc-launcher CLI
 | **P1** | Game manager (`nc-game`) + app desktop Tauri 2 (Login, Lobby, QR Code, Temas, Tray) | ✅ Concluído |
 | **P2** | Mead Pledge (`approvePledge`), bridge fee, roteamento interplanetário e `swap_to_wncg` | ✅ Concluído |
 | **P3** | CI/CD (GitHub Actions), `SECURITY.md`, releases Linux/Windows/macOS com SHA-256 | ✅ CI/Releases; Windows/macOS experimentais (sem teste em hardware) |
+
+### Transporte da private key (0.1.7+)
+
+Com um cliente que aceita `--private-key-stdin`, o launcher escreve 32 bytes crus no stdin do jogo e a chave **não aparece no `argv`**. O launcher detecta o suporte no cliente instalado (`Nekoyume.dll` no Mono, `global-metadata.dat` no IL2CPP). O cliente oficial ainda não tem o flag; nesse caso o launcher cai no `--private-key=<hex>` e avisa na UI.
+
+É uma camada extra, não uma garantia: no Linux o `prctl(PR_SET_DUMPABLE, 0)` também bloqueia `/proc/<pid>/{maps,mem,environ}` para outros processos do mesmo UID, mas root, malware rodando como o mesmo usuário ou um cliente que logue a chave ainda conseguem obtê-la. O ganho completo depende do cliente patchado; o cliente oficial continua usando argv.

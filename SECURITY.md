@@ -8,6 +8,7 @@
 
 - **Keystore & Signing (`nc-core`):** Pure-Rust cryptography (`k256`, `aes`, `ctr`, `pbkdf2`, `scrypt`, `sha3`) with memory wiping (`zeroize` / `wipe_bytes`) for unlocked key material.
 - **No Plaintext Key Export:** Key Export QR Code encodes only the encrypted Web3 Secret Storage v3 JSON from disk; decrypted private keys are never written to disk, logged, or sent over IPC.
+- **Game launch key transport (0.1.7+):** when the installed client supports `--private-key-stdin`, the launcher writes 32 raw key bytes to the child's stdin and keeps its own copy in `Zeroizing<[u8; 32]>`. The key does not enter the child's `argv`. This depends on the client build; the stock client falls back to `--private-key=<hex>` (see Known Limitations).
 - **Tauri 2 CSP:** Content Security Policy restricts script/resource loading to `'self'` and local bundled assets.
 - **CLI Password Handling:** Passwords are never accepted as command-line arguments; prefer piped `stdin` (`printf '%s\n' ... | nc-launcher ...`) over environment variables.
 
