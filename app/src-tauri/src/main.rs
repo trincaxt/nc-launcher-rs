@@ -608,8 +608,10 @@ async fn game_launch(
         .await
         .map_err(|e| e.to_string())?;
 
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(session.key.to_bytes().as_slice());
     let ctx = nc_game::GameLaunchContext {
-        private_key_hex: hex::encode(session.key.to_bytes()),
+        private_key: key,
         planet_id: node.planet_id.clone(),
         rpc_server_host: nc_game::url_host(&node.gql_endpoint).map_err(|e| e.to_string())?,
         rpc_server_port: nc_game::grpc_port(&node.grpc_endpoint).map_err(|e| e.to_string())?,
@@ -621,11 +623,22 @@ async fn game_launch(
         planet_registry_url: nc_core::manifest::REGISTRY_URL.to_string(),
         language: "en".to_string(),
     };
-    let args = nc_game::build_launch_args(&ctx);
-    // nunca logar os args (têm a private key)
-    let mut child = nc_game::launch(nc_game::Channel::Main, &args)
-        .await
-        .map_err(|e| e.to_string())?;
+    let channel = nc_game::Channel::Main;
+    let supports_stdin = nc_game::client_supports_stdin_key(channel);
+    let (args, key_transport) = if supports_stdin {
+        (nc_game::build_launch_args(&ctx), "stdin")
+    } else {
+        let key_hex = zeroize::Zeroizing::new(hex::encode(&ctx.private_key[..]));
+        (nc_game::build_legacy_launch_args(&ctx, key_hex.as_str()), "argv")
+    };
+    // nunca logar os args: no fallback eles contêm a private key
+    let mut child = nc_game::launch(
+        channel,
+        &args,
+        if supports_stdin { Some(&ctx.private_key[..]) } else { None },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     let Some(pid) = child.id() else {
         return Err("jogo não devolveu pid".to_string());
     };
@@ -643,7 +656,7 @@ async fn game_launch(
         *app2.state::<AppState>().game_pid.lock().unwrap() = None;
         let _ = app2.emit("game://exited", json!({ "code": code }));
     });
-    Ok(json!({ "pid": pid }))
+    Ok(json!({ "pid": pid, "keyTransport": key_transport }))
 }
 
 /// `game stop` — encerra o processo do jogo (SIGTERM no Unix, TerminateProcess no Windows).
@@ -849,7 +862,20 @@ pub fn append_log(line: &str) {
 ").as_bytes()));
 }
 
+/// Linux: tira /proc/<pid>/{maps,mem,environ} do alcance de outros processos
+/// do mesmo UID. Custo: sem core dump nem gdb sem root.
+#[cfg(target_os = "linux")]
+fn harden_process() {
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn harden_process() {}
+
 fn main() {
+    harden_process();
     tauri::Builder::default()
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![

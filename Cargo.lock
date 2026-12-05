@@ -2203,6 +2203,7 @@ dependencies = [
  "serde_json",
  "tar",
  "tokio",
+ "zeroize",
  "zip",
 ]
 
@@ -2213,6 +2214,7 @@ dependencies = [
  "anyhow",
  "hex",
  "k256",
+ "libc",
  "nc-core",
  "nc-game",
  "nc-wallet",

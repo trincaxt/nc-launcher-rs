@@ -24,7 +24,20 @@ nc-launcher — Nine Chronicles launcher em Rust (port GPL-3.0 de planetarium/9c
  Sem --endpoint/--planet: manifest oficial (planets.nine-chronicles.com).
 ";
 
+/// Linux: mesma proteção do app — a chave desbloqueada não fica legível em
+/// /proc/<pid>/{maps,mem,environ} para outros processos do mesmo UID.
+#[cfg(target_os = "linux")]
+fn harden_process() {
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn harden_process() {}
+
 fn main() -> std::process::ExitCode {
+    harden_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         print!("{USAGE}");
@@ -322,7 +335,7 @@ async fn run_game(args: &[String]) -> Result<i32> {
                 .filter(|a| !a.starts_with("--"))
                 .cloned()
                 .collect();
-            let mut child = nc_game::launch(channel, &args_extra).await?;
+            let mut child = nc_game::launch(channel, &args_extra, None).await?;
             println!(
                 "jogo lançado (pid {:?}) com args: {:?}",
                 child.id(),

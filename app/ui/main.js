@@ -530,8 +530,10 @@ async function launchGame() {
     const r = await invoke("game_launch");
     if (r.alreadyRunning) {
       set("game-msg", "o jogo já está rodando", "warn");
+    } else if (r.keyTransport === "argv") {
+      set("game-msg", `jogo rodando (pid ${r.pid}) — AVISO: cliente antigo, private key enviada por argv`, "warn");
     } else {
-      set("game-msg", `jogo rodando (pid ${r.pid}) ✓`, "ok");
+      set("game-msg", `jogo rodando (pid ${r.pid}) ✓ (chave por stdin)`, "ok");
     }
   } catch (e) {
     set("game-msg", String(e), "err");

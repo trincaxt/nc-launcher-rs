@@ -14,8 +14,11 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
+use zeroize::Zeroizing;
 
 const DEFAULT_BASE_URL: &str = "https://release.nine-chronicles.com";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60); // 1.5 GB baixa devagar
@@ -472,9 +475,9 @@ fn base64_std(data: &[u8]) -> String {
 
 /// Contexto de launch — paridade dos args de `game.ts startGame`.
 pub struct GameLaunchContext {
-    /// hex SEM 0x da private key (o launcher original passa a chave no argv do
-    /// processo do jogo — mesma prática, documentada).
-    pub private_key_hex: String,
+    /// 32 bytes crus da private key. Fica em `Zeroizing` e nunca entra no argv
+    /// quando o cliente suporta `--private-key-stdin`.
+    pub private_key: Zeroizing<[u8; 32]>,
     pub planet_id: String,
     /// host do gqlUrl do nó selecionado (só o host, sem porta/protocolo).
     pub rpc_server_host: String,
@@ -488,10 +491,10 @@ pub struct GameLaunchContext {
     pub language: String,
 }
 
-/// `initializePlayerArgs` de game.ts — a lista EXATA de argumentos.
+/// `initializePlayerArgs` de game.ts — a lista EXATA de argumentos, sem a
+/// private key (ela vai por stdin quando o cliente suporta).
 pub fn build_launch_args(ctx: &GameLaunchContext) -> Vec<String> {
     vec![
-        format!("--private-key={}", ctx.private_key_hex),
         "--rpc-client".to_string(),
         format!("--rpc-server-host={}", ctx.rpc_server_host),
         format!("--rpc-server-port={}", ctx.rpc_server_port),
@@ -501,6 +504,51 @@ pub fn build_launch_args(ctx: &GameLaunchContext) -> Vec<String> {
         format!("--app-protocol-version={}", ctx.app_protocol_version),
         format!("--planet-registry-url={}", ctx.planet_registry_url),
     ]
+}
+
+/// Fallback para clientes antigos: a chave volta ao argv. Só use quando
+/// `client_supports_stdin_key` for false; o argv do filho fica legível.
+pub fn build_legacy_launch_args(ctx: &GameLaunchContext, key_hex: &str) -> Vec<String> {
+    let mut args = build_launch_args(ctx);
+    args.insert(0, format!("--private-key={key_hex}"));
+    args
+}
+
+/// O cliente é Mono ou IL2CPP. O nome da opção aparece como string UTF-16LE
+/// nos assemblies Mono (`Nekoyume.dll`) e como UTF-8/UTF-16 no metadata IL2CPP.
+/// Ler o arquivo é barato (~4 MB no build Mono) e evita fixar um número de
+/// versão que o build customizado pode não seguir.
+pub fn client_supports_stdin_key(channel: Channel) -> bool {
+    client_supports_stdin_key_in(&player_dir(channel))
+}
+
+fn client_supports_stdin_key_in(dir: &std::path::Path) -> bool {
+    let candidates = [
+        dir.join("NineChronicles_Data/Managed/Nekoyume.dll"),
+        dir.join("NineChronicles_Data/Managed/Assembly-CSharp.dll"),
+        dir.join("NineChronicles_Data/il2cpp_data/Metadata/global-metadata.dat"),
+        dir.join("NineChronicles.app/Contents/Resources/Data/Managed/Nekoyume.dll"),
+        dir.join("NineChronicles.app/Contents/Resources/Data/il2cpp_data/Metadata/global-metadata.dat"),
+    ];
+    // The attribute string is `private-key-stdin` (no leading dashes); the
+    // CommandLine library adds `--` at runtime. Search the bare name so the
+    // probe matches the client assembly, not only log/comment text.
+    let utf8 = b"private-key-stdin";
+    let utf16: Vec<u8> = "private-key-stdin"
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+
+    candidates.iter().any(|path| {
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        contains_bytes(&bytes, utf8) || contains_bytes(&bytes, &utf16)
+    })
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|window| window == needle)
 }
 
 /// Host de uma URL gql ("https://odin-rpc-1.nine-chronicles.com/graphql" → host).
@@ -532,7 +580,15 @@ pub fn grpc_port(grpc_url: &str) -> Result<u16> {
 /// Spawna o jogo (tokio::process — o chamador pode aguardar a saída para
 /// habilitar/desabilitar o botão de launch). `args` é o pass-through da
 /// UI/CLI (IGameStartOptions do TS passa args configurados pelo renderer).
-pub async fn launch(channel: Channel, args: &[String]) -> Result<tokio::process::Child> {
+///
+/// Com `private_key`, adiciona `--private-key-stdin` e escreve os 32 bytes
+/// crus no pipe do filho; o pipe é fechado ao sair deste escopo. A chave não
+/// aparece no argv do jogo.
+pub async fn launch(
+    channel: Channel,
+    args: &[String],
+    private_key: Option<&[u8]>,
+) -> Result<tokio::process::Child> {
     let binary = game_binary(channel);
     if !binary.is_file() {
         bail!(
@@ -540,11 +596,35 @@ pub async fn launch(channel: Channel, args: &[String]) -> Result<tokio::process:
             binary.display()
         );
     }
-    tokio::process::Command::new(&binary)
-        .args(args)
-        .current_dir(player_dir(channel))
-        .spawn()
-        .context("falha ao spawnar o jogo")
+
+    launch_binary(&binary, &player_dir(channel), args, private_key).await
+}
+
+async fn launch_binary(
+    binary: &Path,
+    cwd: &Path,
+    args: &[String],
+    private_key: Option<&[u8]>,
+) -> Result<tokio::process::Child> {
+    let mut command = tokio::process::Command::new(binary);
+    command.args(args).current_dir(cwd);
+    if private_key.is_some() {
+        command.arg("--private-key-stdin").stdin(Stdio::piped());
+    }
+
+    let mut child = command.spawn().context("falha ao spawnar o jogo")?;
+    if let Some(key) = private_key {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| anyhow!("stdin do jogo indisponível"))?;
+        if let Err(e) = stdin.write_all(key).await {
+            let _ = child.kill().await;
+            return Err(anyhow!("falha ao enviar a private key por stdin: {e}"));
+        }
+    }
+
+    Ok(child)
 }
 
 #[cfg(test)]
@@ -576,7 +656,7 @@ mod tests {
     #[test]
     fn launch_args_match_game_ts() {
         let ctx = GameLaunchContext {
-            private_key_hex: "aa".repeat(32),
+            private_key: Zeroizing::new([0xaa; 32]),
             planet_id: "0x000000000000".into(),
             rpc_server_host: "odin-rpc-1.nine-chronicles.com".into(),
             rpc_server_port: 31238,
@@ -586,15 +666,68 @@ mod tests {
             language: "en".into(),
         };
         let args = build_launch_args(&ctx);
-        assert_eq!(args[0], format!("--private-key={}", "aa".repeat(32)));
-        assert_eq!(args[1], "--rpc-client");
-        assert_eq!(args[2], "--rpc-server-host=odin-rpc-1.nine-chronicles.com");
-        assert_eq!(args[3], "--rpc-server-port=31238");
-        assert_eq!(args[4], "--selected-planet-id=0x000000000000");
-        assert_eq!(args[5], "--genesis-block-path=https://release.nine-chronicles.com/genesis-block-9c-main");
-        assert_eq!(args[6], "--language=en");
-        assert!(args[7].starts_with("--app-protocol-version=200510/"));
-        assert_eq!(args[8], "--planet-registry-url=https://planets.nine-chronicles.com/planets/");
+        assert!(!args.iter().any(|arg| arg.contains("private-key")));
+        assert_eq!(args[0], "--rpc-client");
+        assert_eq!(args[1], "--rpc-server-host=odin-rpc-1.nine-chronicles.com");
+        assert_eq!(args[2], "--rpc-server-port=31238");
+        assert_eq!(args[3], "--selected-planet-id=0x000000000000");
+        assert_eq!(args[4], "--genesis-block-path=https://release.nine-chronicles.com/genesis-block-9c-main");
+        assert_eq!(args[5], "--language=en");
+        assert!(args[6].starts_with("--app-protocol-version=200510/"));
+        assert_eq!(args[7], "--planet-registry-url=https://planets.nine-chronicles.com/planets/");
+
+        let legacy = build_legacy_launch_args(&ctx, &"aa".repeat(32));
+        assert_eq!(legacy[0], format!("--private-key={}", "aa".repeat(32)));
+    }
+
+    #[test]
+    fn detects_stdin_flag_in_mono_and_il2cpp_encodings() {
+        let utf8 = b"private-key-stdin";
+        let utf16: Vec<u8> = "private-key-stdin"
+            .encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .collect();
+        assert!(contains_bytes(b"xxprivate-key-stdinxx", utf8));
+        assert!(contains_bytes(&utf16, &utf16));
+        assert!(!contains_bytes(b"--private-key=abc", utf8));
+
+        let dir = std::env::temp_dir().join(format!(
+            "nc-game-capability-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let managed = dir.join("NineChronicles_Data/Managed");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join("Nekoyume.dll"), b"no flag here").unwrap();
+        assert!(!client_supports_stdin_key_in(&dir));
+        std::fs::write(managed.join("Nekoyume.dll"), &utf16).unwrap();
+        assert!(client_supports_stdin_key_in(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn launch_writes_exactly_32_key_bytes_to_stdin() {
+        let dir = std::env::temp_dir().join(format!(
+            "nc-game-launch-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("key.bin");
+        let args = vec![
+            "-c".to_string(),
+            format!("head -c 32 > '{}'", out.display()),
+        ];
+        let key = [0x42u8; 32];
+
+        let mut child = launch_binary(Path::new("/bin/sh"), &dir, &args, Some(&key))
+            .await
+            .unwrap();
+        assert!(child.wait().await.unwrap().success());
+
+        assert_eq!(std::fs::read(&out).unwrap(), key);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

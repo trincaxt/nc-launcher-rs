@@ -61,7 +61,7 @@ cli/             # nc-launcher CLI
 
 ### Security & Documentation
 - Security policy & vulnerability reporting: [SECURITY.md](SECURITY.md)
-- Known limitations (`--private-key` argv, upstream manifest without hashes, unsigned Windows/macOS bundles): [SECURITY.md#known-limitations](SECURITY.md#known-limitations)
+- Known limitations (argv fallback for old clients, upstream manifest without hashes, unsigned Windows/macOS bundles): [SECURITY.md#known-limitations](SECURITY.md#known-limitations)
 - Contributing & local checks: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Release history: [CHANGELOG.md](CHANGELOG.md)
 

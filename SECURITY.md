@@ -13,13 +13,19 @@
 
 ## Known Limitations
 
-- **Game launch passes the private key via argv:** the Unity client only accepts
-  `--private-key=<hex>` on the command line (same interface as the official
-  launcher). `zeroize` wipes the launcher's copy, but while the child process
-  runs the key is visible in its argv to processes allowed to inspect it
-  (`/proc/<pid>/cmdline` on Linux). There is no supported alternative channel.
-  Run the launcher on a single-user machine and do not run untrusted local
-  software as the same user.
+- **Game launch key transport:** when the installed client advertises
+  `--private-key-stdin` (the launcher probes the client assembly/metadata), the
+  launcher writes exactly 32 raw key bytes to the child's stdin and the key
+  never appears in argv. The stock client does not support this flag yet; for
+  it the launcher falls back to `--private-key=<hex>` and the UI shows a
+  warning. In fallback mode the key is visible in the child's argv to processes
+  allowed to inspect it (`/proc/<pid>/cmdline` on Linux). `zeroize` wipes the
+  launcher's own copy. Run the launcher on a single-user machine and do not run
+  untrusted local software as the same user.
+- **Linux process hardening:** the launcher calls `prctl(PR_SET_DUMPABLE, 0)`
+  at startup, and the patched client does the same. This blocks
+  `/proc/<pid>/{maps,mem,environ}` from other processes with the same UID, at
+  the cost of core dumps and debugger attach without root.
 - **No upstream package hash:** the official `latest.json` publishes only
   `path` and `size` (and repeats the same `size` for all three platforms), with
   no SHA-256. Integrity is therefore limited to HTTPS, exact `Content-Length`,

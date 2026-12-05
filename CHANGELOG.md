@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Private key via stdin:** when the client supports `--private-key-stdin`, the launcher sends 32 raw key bytes through the child's stdin instead of argv, with a capability probe and a UI warning for the legacy argv fallback.
+- **Linux process hardening:** `prctl(PR_SET_DUMPABLE, 0)` in the launcher.
 - **Key Export QR Code:** Export encrypted Web3 v3 keystore JSON as a blurred SVG QR code with Show/Hide toggle and one-click address copy.
 - **Theme Switcher:** Switch between the `Official (9c-launcher)` UI layout/assets and the `Community (art.jpg)` theme in Settings.
 - **Mead Pledge (P2):** `get_pledge_status` and `approve_pledge` GraphQL + wallet signing flow with HUD status indicator.
