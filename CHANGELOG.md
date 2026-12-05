@@ -18,6 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Game `Stop` -> `Start` button state reset and window dimensions (`1300x768`).
 - `export_keystore_qr` address matching normalized without `0x` prefix.
 
+## [0.1.8] - 2026-12-05
+
+### Changed
+- **Fail-closed key transfer:** on Linux the launcher waits up to 15s for the client's `/proc/<pid>/mem` to become root-owned (`PR_SET_DUMPABLE=0`) before writing the 32 key bytes to stdin. If the client does not harden, the launcher kills it and aborts the transfer.
+- **Client bootstrap:** the patched client hardens and reads stdin at `SubsystemRegistration`, before scene load; `--private-key-stdin` without a pipe exits with status 1 instead of hanging.
+
 ## [0.1.7] - 2026-12-05
 
 ### Added
