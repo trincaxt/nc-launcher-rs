@@ -920,11 +920,17 @@ fn main() {
             let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
-            // Use the launcher logo explicitly; default_window_icon() can fall
-            // back to the generic Tauri icon in some bundles.
+            // Use the game character icon explicitly; default_window_icon()
+            // can fall back to the generic Tauri icon in some bundles.
             let tray_icon = tauri::image::Image::from_bytes(include_bytes!(
-                "../../ui/resources/nine-chronicles-logo-icon.png"
+                "../icons/128x128.png"
             ))?;
+            if let Some(window) = app.get_webview_window("main") {
+                let window_icon = tauri::image::Image::from_bytes(include_bytes!(
+                    "../icons/icon.png"
+                ))?;
+                window.set_icon(window_icon)?;
+            }
             TrayIconBuilder::with_id("main-tray")
                 .icon(tray_icon)
                 .menu(&menu)
@@ -952,12 +958,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn tray_icon_decodes() {
-        let icon = tauri::image::Image::from_bytes(include_bytes!(
-            "../../ui/resources/nine-chronicles-logo-icon.png"
-        ))
-        .unwrap();
-        assert_eq!(icon.width(), 225);
-        assert_eq!(icon.height(), 245);
+    fn icons_decode() {
+        let tray = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))
+            .unwrap();
+        assert_eq!(tray.width(), 128);
+        assert_eq!(tray.height(), 128);
+
+        let window = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))
+            .unwrap();
+        assert_eq!(window.width(), 512);
+        assert_eq!(window.height(), 512);
     }
 }

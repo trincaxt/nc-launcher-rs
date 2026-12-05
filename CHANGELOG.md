@@ -18,6 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Game `Stop` -> `Start` button state reset and window dimensions (`1300x768`).
 - `export_keystore_qr` address matching normalized without `0x` prefix.
 
+## [0.1.10] - 2026-12-05
+
+### Fixed
+- **Launcher icons:** use the game character icon for both the tray and the main window, removing the generic Tauri/N logo.
+
 ## [0.1.9] - 2026-12-05
 
 ### Fixed
