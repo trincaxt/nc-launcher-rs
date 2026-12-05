@@ -34,8 +34,8 @@
 ```bash
 # Desktop bundles (.AppImage / .deb)
 cd app && npx @tauri-apps/cli build
-# → target/release/bundle/appimage/nc-launcher-rs_0.1.8_amd64.AppImage
-# → target/release/bundle/deb/nc-launcher-rs_0.1.8_amd64.deb
+# → target/release/bundle/appimage/nc-launcher-rs_0.1.9_amd64.AppImage
+# → target/release/bundle/deb/nc-launcher-rs_0.1.9_amd64.deb
 
 # CLI
 cargo build --release -p nc-launcher
