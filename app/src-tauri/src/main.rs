@@ -920,8 +920,13 @@ fn main() {
             let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
+            // Use the launcher logo explicitly; default_window_icon() can fall
+            // back to the generic Tauri icon in some bundles.
+            let tray_icon = tauri::image::Image::from_bytes(include_bytes!(
+                "../../ui/resources/nine-chronicles-logo-icon.png"
+            ))?;
             TrayIconBuilder::with_id("main-tray")
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(tray_icon)
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
@@ -942,4 +947,17 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("falha ao iniciar o nc-launcher-rs");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tray_icon_decodes() {
+        let icon = tauri::image::Image::from_bytes(include_bytes!(
+            "../../ui/resources/nine-chronicles-logo-icon.png"
+        ))
+        .unwrap();
+        assert_eq!(icon.width(), 225);
+        assert_eq!(icon.height(), 245);
+    }
 }
